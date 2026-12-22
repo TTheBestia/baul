@@ -78,12 +78,23 @@ function rtf(s) {
 }
 
 let pdfjs;
-async function pdf(blob, avance) {
+async function cargarPdfjs() {
   if (!pdfjs) {
     pdfjs = await import('./pdf.mjs');
     if (globalThis.BAUL_MOVIL) globalThis.pdfjsWorker = await import('./pdf.worker.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.mjs', import.meta.url).href;
   }
+  return pdfjs;
+}
+// Para mostrar un PDF dentro de la app. Devuelve la tarea (con .promise y .destroy()).
+export async function abrirPdf(blob) {
+  await cargarPdfjs();
+  const tarea = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false, cMapUrl: new URL('./cmaps/', import.meta.url).href, cMapPacked: true, standardFontDataUrl: new URL('./fuentes_pdf/', import.meta.url).href, verbosity: 0 });
+  tarea.onPassword = () => { tarea.destroy(); };
+  return tarea;
+}
+async function pdf(blob, avance) {
+  await cargarPdfjs();
   const tarea = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false, cMapUrl: new URL('./cmaps/', import.meta.url).href, cMapPacked: true, standardFontDataUrl: new URL('./fuentes_pdf/', import.meta.url).href, verbosity: 0 });
   tarea.onPassword = () => { tarea.destroy(); };
   const doc = await tarea.promise; let t = '';

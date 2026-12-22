@@ -1,13 +1,14 @@
 // En el celular: guarda dentro del teléfono o en la carpeta Baul de una memoria USB. Mismo contrato que almacen-compu.js.
-import { hacerZip } from './zip.js';
-import { huella } from './lector.js';
+import { hacerZip, leerZip, sacar, sacarTexto } from './zip.js';
+import { huella, abrirPdf } from './lector.js';
+import { miniDeImagen, miniDeLienzo } from './imagen.js';
 import { diaLocal } from './motor.js';
 const puente = globalThis.Android;
 globalThis.BAUL_MOVIL = true;
 let db;
 const abrirDB = () => db ??= new Promise((ok, mal) => {
-  const r = indexedDB.open('baul', 1);
-  r.onupgradeneeded = () => { r.result.createObjectStore('items', { keyPath: 'id' }); r.result.createObjectStore('textos'); r.result.createObjectStore('archivos'); };
+  const r = indexedDB.open('baul', 2);
+  r.onupgradeneeded = () => { const d = r.result, hay = n => d.objectStoreNames.contains(n); if (!hay('items')) d.createObjectStore('items', { keyPath: 'id' }); for (const n of ['textos', 'archivos', 'minis']) if (!hay(n)) d.createObjectStore(n); };
   r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error);
 });
 const trans = async (ts, modo, f) => {
@@ -46,14 +47,109 @@ async function entregar(blob, nombre, accion) {
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-async function respaldo(A, avance) {
-  const items = (await A.lista()).items.filter(i => !i.borrado && !i.perdido), tx = await A.textos(), e = [];
-  for (const i of items) { e.push({ nombre: 'archivos/' + i.id, blob: await A.blob(i.id) }); if (tx[i.id]) e.push({ nombre: `textos/${i.id}.txt`, blob: new Blob([tx[i.id]]) }); }
-  e.push({ nombre: 'baul.json', blob: new Blob([JSON.stringify({ formato: 'baul', version: 1, items: items.map(({ fis, fmod, cambio, perdido, ...r }) => r) })]) });
-  await entregar(await hacerZip(e, avance), `Baul-respaldo-${diaLocal(Date.now())}.zip`, 'guardar');
-  return puente ? 'Elige dónde guardar el respaldo: el teléfono o una USB conectada.' : 'Respaldo listo. Guárdalo en Archivos o pásalo a otro dispositivo.';
+// Un respaldo se divide en partes de hasta ~1.9 GB: un .zip normal no puede pasar de 4 GB y el iPhone sufre con archivos enormes.
+const PARTE = () => globalThis.BAUL_PARTE || 1.9e9;
+function agrupar(items) {
+  const grupos = [[]]; let peso = 0;
+  for (const i of items) {
+    if (i.tam >= 0xffffffff - 1e6) continue; // más de 4 GB: no cabe en un .zip
+    if (peso + i.tam > PARTE() && grupos.at(-1).length) { grupos.push([]); peso = 0; }
+    grupos.at(-1).push(i); peso += i.tam;
+  }
+  return grupos;
 }
-const urls = new Map();
+async function entregarPartes(partes, listo, nota) {
+  if (partes.length > 1 && globalThis.baulPartes) { globalThis.baulPartes(partes.map(p => ({ ...p, guardar: () => entregar(p.blob, p.nombre, 'guardar') })), nota); return null; }
+  await entregar(partes[0].blob, partes[0].nombre, 'guardar');
+  return listo + nota;
+}
+const grande = n => n ? ` ${n} archivo(s) de más de 4 GB no caben en un .zip; guárdalos aparte con «Guardar una copia».` : '';
+async function respaldo(A, avance) {
+  const items = (await A.lista()).items.filter(i => !i.borrado && !i.perdido), tx = await A.textos(), grupos = agrupar(items);
+  const fecha = diaLocal(Date.now()), partes = [];
+  for (const [n, g] of grupos.entries()) {
+    const e = [];
+    for (const i of g) { e.push({ nombre: 'archivos/' + i.id, blob: await A.blob(i.id) }); if (tx[i.id]) e.push({ nombre: `textos/${i.id}.txt`, blob: new Blob([tx[i.id]]) }); }
+    e.push({ nombre: 'baul.json', blob: new Blob([JSON.stringify({ formato: 'baul', version: 1, parte: n + 1, partes: grupos.length, items: g.map(({ fis, fmod, cambio, perdido, ...r }) => r) })]) });
+    partes.push({ blob: await hacerZip(e, (a, b) => avance?.(a + n * 1000, b + (grupos.length - 1) * 1000)), nombre: grupos.length > 1 ? `Baul-respaldo-${fecha}-parte${n + 1}de${grupos.length}.zip` : `Baul-respaldo-${fecha}.zip` });
+  }
+  return entregarPartes(partes, puente ? 'Elige dónde guardar el respaldo: el teléfono o una USB conectada.' : 'Respaldo listo. Guárdalo en Archivos o pásalo a otro dispositivo.', grande(items.length - grupos.flat().length));
+}
+
+// Exportar: tus archivos con su nombre real, en carpetas por tipo, más un índice que se abre en cualquier navegador.
+const CARPETA = { foto: 'Fotos', imagen: 'Imágenes', pdf: 'PDF', documento: 'Documentos', tabla: 'Tablas de datos', presentacion: 'Presentaciones', audio: 'Audio', video: 'Video', otro: 'Otros' };
+const TIPO = { foto: 'Foto', imagen: 'Imagen', pdf: 'PDF', documento: 'Documento', tabla: 'Tabla de datos', presentacion: 'Presentación', audio: 'Audio', video: 'Video', otro: 'Otro' };
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const nombreSeguro = t => (t.replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').replace(/^[. ]+|[. ]+$/g, '').slice(0, 120) || 'Sin nombre');
+async function exportar(A, avance) {
+  const items = (await A.lista()).items.filter(i => !i.borrado && !i.perdido).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')), grupos = agrupar(items);
+  const usados = new Set(), ruta = new Map(), parteDe = new Map(), fecha = diaLocal(Date.now()), np = grupos.length, tx = await A.textos();
+  grupos.forEach((g, n) => g.forEach(i => {
+    const base = `${CARPETA[i.tipo] || 'Otros'}/${nombreSeguro(i.nombre)}`, ext = i.ext ? '.' + i.ext : '';
+    let r = base + ext, k = 2; while (usados.has(r.toLowerCase())) r = `${base} (${k++})${ext}`;
+    usados.add(r.toLowerCase()); ruta.set(i.id, r); parteDe.set(i.id, n + 1);
+  }));
+  const zona = z => ['municipio', 'estado', 'pais', 'region', 'continente'].map(k => z?.[k]).filter(Boolean).join(', ');
+  const indice = `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Índice de Baúl</title>
+<style>body{font:15px/1.45 system-ui,sans-serif;margin:24px;color:#15231f}h1{margin:0 0 4px}p{color:#54645e}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid #d5dcd4;vertical-align:top}th{background:#eef1ec;position:sticky;top:0}a{color:#14524a}</style>
+<h1>Índice de Baúl</h1><p>Exportado el ${esc(fecha)} · ${items.length} archivos${np > 1 ? ` en ${np} partes` : ''}. Toca un nombre para abrir el archivo (descomprime todas las partes en la misma carpeta).</p>
+<table><tr><th>Nombre</th><th>Qué es</th><th>Fecha</th><th>Zona</th><th>Etiquetas</th><th>Descripción</th>${np > 1 ? '<th>Parte</th>' : ''}</tr>
+${items.filter(i => ruta.has(i.id)).map(i => `<tr><td><a href="${esc(encodeURI(ruta.get(i.id)))}">${esc(i.nombre)}</a>${i.imp ? ' ★' : ''}</td><td>${esc(TIPO[i.tipo] || 'Otro')}</td><td>${esc(i.fecha || diaLocal(i.creado))}</td><td>${esc(zona(i.zona))}</td><td>${esc((i.etiquetas || []).join(', '))}</td><td>${esc(i.desc)}</td>${np > 1 ? `<td>${parteDe.get(i.id)}</td>` : ''}</tr>`).join('\n')}
+</table></html>`;
+  const partes = [];
+  for (const [n, g] of grupos.entries()) {
+    const e = [{ nombre: 'Índice de Baúl.html', blob: new Blob([indice], { type: 'text/html' }) }];
+    for (const i of g) e.push({ nombre: ruta.get(i.id), blob: await A.blob(i.id) });
+    // Para que Baúl pueda buscar en la USB: datos de todos los archivos y el texto de los de esta parte.
+    e.push({ nombre: 'Baúl (no borrar)/datos.json', blob: new Blob([JSON.stringify({ formato: 'baul-exportado', version: 1, parte: n + 1, partes: np, fecha,
+      items: items.filter(i => ruta.has(i.id)).map(({ fis, fmod, cambio, perdido, ...r }) => ({ ...r, ruta: ruta.get(r.id), parte: parteDe.get(r.id) })),
+      textos: Object.fromEntries(g.filter(i => tx[i.id]).map(i => [i.id, tx[i.id]])) })], { type: 'application/json' }) });
+    partes.push({ blob: await hacerZip(e, (a, b) => avance?.(a + n * 1000, b + (np - 1) * 1000)), nombre: np > 1 ? `Baul-exportado-${fecha}-parte${n + 1}de${np}.zip` : `Baul-exportado-${fecha}.zip` });
+  }
+  return entregarPartes(partes, 'Listo. Elige «Guardar en Archivos» y luego tu memoria USB.', grande(items.length - grupos.flat().length));
+}
+const urls = new Map(), minis = new Map();
+// Memoria USB: se leen los .zip exportados directo de la memoria; nada se copia a Baúl hasta que lo pidas.
+const enUsb = new Map();
+async function deUsb(id) {
+  const u = enUsb.get(id);
+  if (!u.e) throw new Error(`Este archivo está en la parte ${u.parte} de la exportación. Ábrela también desde «Memoria USB».`);
+  try { return await sacar(u.e); } catch { throw new Error('No se pudo leer el archivo de la memoria USB. Revisa que siga conectada.'); }
+}
+async function abrirUsb(files) {
+  const items = new Map(), textos = {}; let malos = 0;
+  for (const f of files) {
+    try {
+      const z = await leerZip(f), d = JSON.parse(await sacarTexto(z.get('Baúl (no borrar)/datos.json')));
+      if (d.formato !== 'baul-exportado' || !Array.isArray(d.items)) throw 0;
+      for (const i of d.items) {
+        if (!i || !/^[a-z0-9]{16}$/.test(i.id) || typeof i.nombre !== 'string') continue;
+        const e = z.get(i.ruta), v = items.get(i.id);
+        if (!v || (!v.e && e)) items.set(i.id, { it: i, e, parte: i.parte });
+      }
+      for (const [k, t] of Object.entries(d.textos || {})) if (typeof t === 'string') textos[k] = t;
+    } catch { malos++; }
+  }
+  for (const [id, u] of items) enUsb.set('U' + id, u);
+  return { lista: [...items.values()].map(u => ({ ...u.it, falta: !u.e })), textos, malos };
+}
+function cerrarUsb() { for (const id of enUsb.keys()) { const u = urls.get(id); if (u) URL.revokeObjectURL(u); urls.delete(id); soltarMini(id); } enUsb.clear(); }
+const soltarMini = id => { const p = minis.get(id); minis.delete(id); p?.then(u => URL.revokeObjectURL(u)).catch(() => { }); };
+// Las miniaturas se hacen de una en una, para no llenar la memoria del iPhone.
+let cola = Promise.resolve();
+const enCola = f => { const p = cola.then(f, f); cola = p.catch(() => { }); return p; };
+const IMG = /^(jpe?g|jfif|png|gif|webp|avif|bmp|heic|heif)$/;
+async function hacerMini(it, blob) {
+  try {
+    if (IMG.test(it.ext)) return await miniDeImagen(blob);
+    if (it.ext === 'pdf') {
+      const tarea = await abrirPdf(blob);
+      try { const p = await (await tarea.promise).getPage(1), v = p.getViewport({ scale: 1 }), e = 480 / Math.max(v.width, v.height), vv = p.getViewport({ scale: e }), c = document.createElement('canvas'); c.width = vv.width; c.height = vv.height; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); await p.render({ canvasContext: g, viewport: vv }).promise; return await miniDeLienzo(c); }
+      finally { tarea.destroy(); }
+    }
+  } catch (e) { console.warn('miniatura', e); }
+  return null;
+}
 const tel = {
   movil: true,
   lista: async () => { navigator.storage?.persist?.(); return { items: (await trans(['items'], 'readonly', t => t.objectStore('items').getAll())).sort((a, b) => a.creado - b.creado) }; },
@@ -61,17 +157,40 @@ const tel = {
   guardar: async (blob, meta, texto) => {
     const it = { ...meta, id: meta.id || id16(), tam: blob.size, hash: await huella(blob), creado: meta.creado || Date.now() };
     it.mod ||= it.creado; delete it.fis; delete it.fmod;
-    const limpio = new Blob([blob], { type: blob.type }); urls.delete(it.id);
-    await trans(['items', 'textos', 'archivos'], 'readwrite', t => { t.objectStore('items').put(it); t.objectStore('textos').put(texto, it.id); t.objectStore('archivos').put(limpio, it.id); });
+    const limpio = new Blob([blob], { type: blob.type }); urls.delete(it.id); soltarMini(it.id);
+    const m = await hacerMini(it, blob);
+    await trans(['items', 'textos', 'archivos', 'minis'], 'readwrite', t => { t.objectStore('items').put(it); t.objectStore('textos').put(texto, it.id); t.objectStore('archivos').put(limpio, it.id); if (m) t.objectStore('minis').put(m, it.id); else t.objectStore('minis').delete(it.id); });
     return it;
   },
+  // Miniatura pequeña: la lista nunca carga la foto completa.
+  mini: async it => {
+    if (minis.has(it.id)) return minis.get(it.id);
+    const p = (async () => {
+      const u = enUsb.has(it.id); let b = u ? null : await trans(['minis'], 'readonly', t => t.objectStore('minis').get(it.id));
+      if (!b) { b = await enCola(async () => hacerMini(it, await tel.blob(it.id))); if (b && !u) await trans(['minis'], 'readwrite', t => { t.objectStore('minis').put(b, it.id); }).catch(() => { }); }
+      if (!b) throw new Error('sin miniatura');
+      return URL.createObjectURL(b);
+    })();
+    minis.set(it.id, p); p.catch(() => minis.delete(it.id));
+    return p;
+  },
+  texto: async (id, texto, lectura, extra = {}) => {
+    let it;
+    await trans(['items', 'textos'], 'readwrite', t => { const s = t.objectStore('items'), r = s.get(id); r.onsuccess = () => { if (!r.result) return; it = { ...r.result, ...extra, lectura }; s.put(it); t.objectStore('textos').put(texto, id); }; });
+    if (!it) throw new Error('No existe');
+    return it;
+  },
+  uso: async () => { try { const e = await navigator.storage.estimate(); return { usado: e.usage || 0, cupo: e.quota || 0 }; } catch { return null; } },
+  ocr: !puente,
   meta: l => trans(['items'], 'readwrite', t => { l.forEach(i => t.objectStore('items').put(i)); }),
-  borrar: ids => trans(['items', 'textos', 'archivos'], 'readwrite', t => { for (const i of ids) for (const s of ['items', 'textos', 'archivos']) t.objectStore(s).delete(i); }),
-  blob: async id => { const b = await trans(['archivos'], 'readonly', t => t.objectStore('archivos').get(id)); if (!b) throw new Error('El archivo ya no está.'); return b; },
+  borrar: ids => { ids.forEach(soltarMini); return trans(['items', 'textos', 'archivos', 'minis'], 'readwrite', t => { for (const i of ids) for (const s of ['items', 'textos', 'archivos', 'minis']) t.objectStore(s).delete(i); }); },
+  blob: async id => { if (enUsb.has(id)) return deUsb(id); const b = await trans(['archivos'], 'readonly', t => t.objectStore('archivos').get(id)); if (!b) throw new Error('El archivo ya no está.'); return b; },
   url: async (it, mime) => { if (!urls.has(it.id)) { const b = await tel.blob(it.id); urls.set(it.id, URL.createObjectURL(mime ? new Blob([b], { type: mime }) : b)); } return urls.get(it.id); },
   abrir: async it => entregar(await tel.blob(it.id), nombreDe(it), 'abrir'),
   copia: async it => entregar(await tel.blob(it.id), nombreDe(it), 'guardar'),
   respaldo: avance => respaldo(tel, avance),
+  exportar: avance => exportar(tel, avance),
+  abrirUsb: puente ? undefined : abrirUsb, cerrarUsb,
   vigilar: () => { },
 };
 

@@ -102,6 +102,7 @@ export class Motor {
     if (!!it.borrado !== !!f.papelera) return false;
     if (f.tipo && it.tipo !== f.tipo) return false;
     if (f.imp && !it.imp) return false;
+    if (f.usb && !it.usb) return false;
     if (f.etiqueta && !it.etiquetas.some(e => norm(e) === norm(f.etiqueta))) return false;
     for (const n of NIVELES) if (f.zona?.[n] && norm(it.zona?.[n] || '') !== norm(f.zona[n])) return false;
     const fe = fechaDe(it);
