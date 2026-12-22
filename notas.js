@@ -82,15 +82,17 @@ function pintar() {
   const mas = (sec === 'n' || sec === 'f' || (sec === 'c' && carpeta)) ? h('button.n-mas', { 'aria-label': 'Nueva nota', onclick: () => editar(null) }, '＋ Nueva') : null;
   $('#app').replaceChildren(...[cab, cuerpo, mas, barra].filter(Boolean));
 }
+let editorAbierto = null;
 function editar(n) {
   const nueva = !n; if (n?.fija) paso(n.fija); n ??= { id: crypto.randomUUID(), titulo: '', texto: '', fav: sec === 'f' ? 1 : 0, carpeta: sec === 'c' ? carpeta : '', creada: Date.now(), mod: Date.now() };
   const t = h('input', { value: n.titulo, placeholder: 'Título', 'aria-label': 'Título' }), x = h('textarea', { value: n.texto, placeholder: 'Escribe aquí…', 'aria-label': 'Texto' });
   const fav = h('button', { onclick: () => { n.fav = n.fav ? 0 : 1; fav.textContent = n.fav ? '★' : '☆'; } }, n.fav ? '★' : '☆');
-  const cerrar = async () => { n.titulo = t.value.trim(); n.texto = x.value; if (n.titulo || n.texto.trim()) { n.mod = Date.now(); await guardarNota(n); if (nueva) NOTAS.push(n); } ed.remove(); pintar(); };
+  let cerrado = false;
+  const cerrar = async () => { if (cerrado) return; cerrado = true; editorAbierto = null; n.titulo = t.value.trim(); n.texto = x.value; if (n.titulo || n.texto.trim()) { n.mod = Date.now(); await guardarNota(n); if (nueva) NOTAS.push(n); } ed.remove(); pintar(); };
   const ed = h('div.n-editor', { role: 'dialog', 'aria-label': 'Nota' }, h('header', h('button', { onclick: cerrar }, '← Volver'), h('span.esp'), fav,
     h('button', { onclick: async () => { const c = await preguntar('Mover a carpeta', 'Nombre de la carpeta', n.carpeta || ''); if (c != null) n.carpeta = c.trim(); } }, 'Carpeta'),
-    !nueva && !n.fija && h('button', { onclick: async () => { n.borrada = Date.now(); n.mod = Date.now(); await guardarNota(n); ed.remove(); pintar(); } }, 'Borrar')), t, h('p.meta', n.carpeta ? 'En ' + n.carpeta : ''), x);
-  document.body.append(ed); (nueva ? t : x).focus();
+    !nueva && !n.fija && h('button', { onclick: async () => { cerrado = true; editorAbierto = null; n.borrada = Date.now(); n.mod = Date.now(); await guardarNota(n); ed.remove(); pintar(); } }, 'Borrar')), t, h('p.meta', n.carpeta ? 'En ' + n.carpeta : ''), x);
+  editorAbierto = cerrar; document.body.append(ed); if (!n.fija) (nueva ? t : x).focus();
 }
 
 /* ---------- diálogos simples ---------- */
@@ -222,6 +224,8 @@ function listoPrimera() {
 
 /* ---------- Baúl adentro ---------- */
 async function abrirBaul() {
+  // Si la combinación terminó abriendo una nota, se cierra (y se guarda) antes de entrar.
+  await editorAbierto?.(); document.querySelectorAll('.n-editor, .n-grabando, dialog').forEach(e => e.remove());
   const { usarBoveda } = await import('./almacen-movil.js');
   usarBoveda(V.capa);
   globalThis.BAUL_BOVEDA = { bloquear: () => location.reload(), seguridad, qr, leerQR,

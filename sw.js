@@ -1,5 +1,5 @@
 // Guarda la app en el iPhone para que abra sin internet. Tus archivos no pasan por aquí.
-const VERSION = 'notas-f6b548e20617';
+const VERSION = 'notas-f94e13a8d40f';
 const ARCHIVOS = ["./", "LICENCIAS.txt", "almacen-movil.js", "almacen.js", "app.js", "argon.js", "argon2.umd.min.js", "boveda.js", "estilo.css", "icono-notas.svg", "icono.svg", "imagen.js", "index.html", "jsQR.js", "lector.js", "motor.js", "notas-180.png", "notas-512.png", "notas.css", "notas.js", "notas.webmanifest", "ocr.js", "pdf.mjs", "pdf.worker.mjs", "qrcode.mjs", "spa.traineddata.gz", "tesseract-core-lstm.wasm.js", "tesseract-core-simd-lstm.wasm.js", "tesseract.esm.min.js", "texto.woff2", "titulo.woff2", "worker.min.js", "zip.js", "zonas.json"];
 self.addEventListener('install', e => {
   // cache: 'reload' evita que se guarden copias viejas que el navegador tenga de una versión anterior.
