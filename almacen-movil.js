@@ -119,7 +119,7 @@ const enUsb = new Map();
 async function deUsb(id) {
   const u = enUsb.get(id);
   if (!u.e) throw new Error(`Este archivo está en la parte ${u.parte} de la exportación. Ábrela también desde «Memoria USB».`);
-  try { const b = await sacar(u.e); return u.ek ? await C.desBlob(u.ek, b) : b; } catch { throw new Error('No se pudo leer el archivo de la memoria USB. Revisa que siga conectada.'); }
+  try { const b = await sacar(u.e); return u.fk ? await C.desBlob(u.fk, b) : u.ek ? await C.desBlob(u.ek, b) : b; } catch { throw new Error('No se pudo leer el archivo de la memoria USB. Revisa que siga conectada.'); }
 }
 async function abrirUsb(files) {
   const items = new Map(), textos = {}; let malos = 0;
@@ -138,29 +138,110 @@ async function abrirUsb(files) {
   for (const [id, u] of items) enUsb.set('U' + id, u);
   return { lista: [...items.values()].map(u => ({ ...u.it, falta: !u.e })), textos, malos };
 }
-// --- Versión empresarial: copias cifradas para USB. Solo se abren con este dispositivo, la llave de recuperación o el código compartido. ---
+// --- Versión empresarial: copias cifradas para USB, vinculadas a uno o más «dispositivos main». ---
+// La copia (.zip) trae cada archivo con su propia llave. El archivo «Renglon-llaves» (pequeño, junto a la copia)
+// guarda quién es main y los permisos de 1 minuto para ver archivos en otro dispositivo.
+const nombreLlaves = id => `Renglon-llaves-${id.slice(0, 6)}.json`;
+const MAX_MAINS = 3, VENTANA = 60000;
+let copia = null; // { ll, nombre, s, ek, modo, textos, mudar, permiso }
 async function copiaCifrada(A, avance) {
   const items = (await A.lista()).items.filter(i => !i.borrado && !i.perdido), grupos = agrupar(items), tx = await A.textos();
-  const fecha = diaLocal(Date.now()), np = grupos.length, { ek, s, cabecera } = await C.nuevaCopia(), id = id16(), parteDe = new Map();
+  const fecha = diaLocal(Date.now()), np = grupos.length, c = await C.nuevaCopia2('Dispositivo main'), id = id16(), parteDe = new Map(), fks = {};
   grupos.forEach((g, n) => g.forEach(i => parteDe.set(i.id, n + 1)));
   const lista = items.filter(i => parteDe.has(i.id)).map(({ fis, fmod, cambio, perdido, ...r }) => ({ ...r, parte: parteDe.get(r.id) })), partes = [];
   for (const [n, g] of grupos.entries()) {
-    const e = [{ nombre: 'cabecera.json', blob: new Blob([JSON.stringify({ formato: 'baul-cifrado', version: 1, id, parte: n + 1, partes: np, fecha, ...cabecera })]) },
-      { nombre: 'indice', blob: new Blob([await C.cifJSON(ek, { items: lista, textos: Object.fromEntries(g.filter(i => tx[i.id]).map(i => [i.id, tx[i.id]])) })]) }];
-    for (const i of g) e.push({ nombre: 'a/' + i.id, blob: await C.cifBlob(ek, await A.blob(i.id)) });
+    const e = [{ nombre: 'cabecera.json', blob: new Blob([JSON.stringify({ formato: 'baul-cifrado', version: 2, id, parte: n + 1, partes: np, fecha })]) },
+      { nombre: 'indice', blob: new Blob([await C.cifJSON(c.ek, { items: lista, textos: Object.fromEntries(g.filter(i => tx[i.id]).map(i => [i.id, tx[i.id]])) })]) }];
+    for (const i of g) { const f = await C.llaveArchivo(); fks[i.id] = C.b64(f.raw); e.push({ nombre: 'a/' + i.id, blob: await C.cifBlob(f.k, await A.blob(i.id)) }); }
     partes.push({ blob: await hacerZip(e, (a, b) => avance?.(a + n * 1000, b + (np - 1) * 1000)), nombre: np > 1 ? `Renglon-copia-${fecha}-parte${n + 1}de${np}.zip` : `Renglon-copia-${fecha}.zip` });
   }
-  const r = await entregarPartes(partes, 'Copia cifrada lista. Elige «Guardar en Archivos» y luego tu memoria USB.', grande(items.length - grupos.flat().length));
-  return { msg: r, codigo: C.codigoDe(s), partes: np };
+  const ll = { formato: 'baul-llaves', version: 2, id, fecha, partes: np, prueba: c.prueba, mains: [c.main], archivos: C.b64(await C.cifJSON(c.ek, fks)), permisos: [] };
+  partes.push({ blob: new Blob([JSON.stringify(ll)], { type: 'application/json' }), nombre: nombreLlaves(id) });
+  return entregarPartes(partes, '', `Guarda ${partes.length === 2 ? 'los 2 archivos' : `los ${partes.length} archivos`} en la misma carpeta de tu memoria USB.${grande(items.length - grupos.flat().length)}`);
 }
-async function abrirCifrada(files, codigo) {
-  const items = new Map(), textos = {}; let malos = 0, falta = 0, codigoCopia = null;
+const vigentes = l => (l || []).filter(p => Math.abs(Date.now() - p.creado) < 5 * 60000);
+async function abrirCifrada(files, o = {}) {
+  const zips = [], lls = [];
+  for (const f of files) {
+    if (/\.json$/i.test(f.name) || f.type === 'application/json') { try { const j = JSON.parse(await f.text()); if (j.formato === 'baul-llaves') lls.push({ j, nombre: f.name }); } catch { } continue; }
+    try { const z = await leerZip(f), cab = JSON.parse(await sacarTexto(z.get('cabecera.json'))); if (cab.formato !== 'baul-cifrado') throw 0; zips.push({ z, cab }); } catch { }
+  }
+  if (!zips.length && !lls.length) return { malos: files.length };
+  if (zips.some(x => x.cab.version !== 2) && !lls.length) return abrirCifradaV1(files, o.rec);
+  if (!lls.length) return { faltaLlaves: true };
+  if (!zips.length) return { faltaCopia: true };
+  const { j: ll, nombre } = lls.find(x => zips.some(z => z.cab.id === x.j.id)) || lls[0];
+  const mias = zips.filter(z => z.cab.id === ll.id);
+  let acceso = await C.comoMain(ll), modo = acceso && 'main', carga = null, permiso = null;
+  if (!acceso && o.rec) { acceso = await C.conRecuperacion(ll, o.rec); if (acceso) modo = 'rec'; else return { necesita: true, recMal: true }; }
+  if (!acceso && o.codigo) {
+    const enTiempo = [...(ll.permisos || [])].sort((a, b) => b.creado - a.creado).filter(p => { const t = Date.now() - p.creado; return t <= VENTANA + 5000 && t >= -30000; });
+    if (!enTiempo.length) return { necesita: true, vencido: true };
+    for (const p of enTiempo) { carga = await C.abrirPermiso(p, o.codigo, o.pasos); if (carga) { permiso = p; break; } }
+    if (!carga) return { necesita: true, codigoMal: true };
+    if (permiso.tipo === 'main') { acceso = await C.verificar(ll, C.deB64(carga.s)); if (!acceso) return { necesita: true, codigoMal: true }; modo = 'alta'; }
+    else modo = 'ver';
+  }
+  if (!modo) return { necesita: true };
+  let items = [], textos = {}, fks = {};
+  if (modo === 'ver') { items = carga.items || []; textos = carga.textos || {}; fks = carga.fks || {}; }
+  else {
+    fks = await C.desJSON(acceso.ek, C.deB64(ll.archivos)); const vistos = new Set();
+    for (const { z } of mias) { try { const d = await C.desJSON(acceso.ek, new Uint8Array(await (await sacar(z.get('indice'))).arrayBuffer())); for (const i of d.items || []) if (!vistos.has(i.id)) { vistos.add(i.id); items.push(i); } Object.assign(textos, d.textos || {}); } catch { } }
+  }
+  const lista = [];
+  for (const i of items) {
+    if (!i || !/^[a-z0-9]{16}$/.test(i.id) || typeof i.nombre !== 'string' || !fks[i.id]) continue;
+    const z = mias.find(x => x.z.has('a/' + i.id)), soloVer = modo === 'ver';
+    enUsb.set('U' + i.id, { it: i, e: z?.z.get('a/' + i.id), fk: await C.importar(C.deB64(fks[i.id])), parte: i.parte, soloVer });
+    lista.push({ ...i, falta: !z, soloVer });
+  }
+  copia = { ll, nombre, s: acceso?.s, ek: acceso?.ek, modo, textos, mudar: carga?.mudar || null, permiso };
+  return { lista, textos, modo, malos: 0 };
+}
+// Información para la pantalla de dispositivos main.
+async function infoCopia() {
+  if (!copia) return null; const yo = await C.miDisp();
+  return { modo: copia.modo, mains: (copia.ll.mains || []).map(m => ({ disp: m.disp, nombre: m.nombre, alta: m.alta, esEste: m.disp === yo })), max: MAX_MAINS, esMain: (copia.ll.mains || []).some(m => m.disp === yo) };
+}
+const puedeTodo = () => copia && ['main', 'rec', 'alta'].includes(copia.modo);
+// Los cambios al archivo de llaves se guardan al tocar un botón (iOS pide un toque para abrir «Guardar en Archivos»).
+const paraGuardar = (hacer, despues) => ({ guardar: async () => { const ll = hacer(); await entregar(new Blob([JSON.stringify(ll)], { type: 'application/json' }), copia.nombre, 'guardar'); copia.ll = ll; despues?.(); } });
+// Permiso para VER archivos elegidos en otro dispositivo: código de 1 minuto + 4 pasos de entrega.
+async function permisoVer(ids, pasos) {
+  if (!puedeTodo()) throw new Error('Solo un dispositivo main puede compartir.');
+  const fks = await C.desJSON(copia.ek, C.deB64(copia.ll.archivos)), sel = ids.map(id => enUsb.get('U' + id)).filter(Boolean);
+  const carga = { items: sel.map(u => u.it), textos: Object.fromEntries(sel.filter(u => copia.textos[u.it.id]).map(u => [u.it.id, copia.textos[u.it.id]])), fks: Object.fromEntries(sel.map(u => [u.it.id, fks[u.it.id]])) };
+  const codigo = C.codigoCorto(), p = { tipo: 'ver', id: id16(), creado: 0, ...await C.permiso(codigo, pasos, carga) };
+  return { codigo, get creado() { return p.creado; }, ...paraGuardar(() => { p.creado = Date.now(); return { ...copia.ll, permisos: [...vigentes(copia.ll.permisos), p] }; }) };
+}
+// Permiso para registrar OTRO dispositivo como main (o mudar: el nuevo reemplaza a este).
+async function permisoMain(pasos, mudar) {
+  if (!puedeTodo()) throw new Error('Solo un dispositivo main puede hacer esto.');
+  if (!mudar && (copia.ll.mains || []).length >= MAX_MAINS) throw new Error(`Ya hay ${MAX_MAINS} dispositivos main. Elimina uno antes de agregar otro.`);
+  const codigo = C.codigoCorto(), p = { tipo: 'main', id: id16(), creado: 0, ...await C.permiso(codigo, pasos, { s: C.b64(copia.s), mudar: mudar ? await C.miDisp() : null }) };
+  return { codigo, get creado() { return p.creado; }, ...paraGuardar(() => { p.creado = Date.now(); return { ...copia.ll, permisos: [...vigentes(copia.ll.permisos), p] }; }) };
+}
+// Este dispositivo queda registrado como main (después de un permiso de alta o con la llave de recuperación).
+async function registrarMain(nombre) {
+  if (!puedeTodo()) throw new Error('No tienes permiso para registrarte como main.');
+  const e = await C.entradaMain(copia.s, nombre), mudar = copia.mudar;
+  const mains = (copia.ll.mains || []).filter(m => m.disp !== e.disp && m.disp !== mudar);
+  if (mains.length >= MAX_MAINS) throw new Error(`Ya hay ${MAX_MAINS} dispositivos main. Pide que eliminen uno.`);
+  return paraGuardar(() => ({ ...copia.ll, mains: [...mains, e], permisos: vigentes(copia.ll.permisos).filter(p => p.id !== copia.permiso?.id) }), () => { copia.modo = 'main'; copia.mudar = null; });
+}
+async function eliminarMain(disp) {
+  if (!puedeTodo()) throw new Error('Solo un dispositivo main puede hacer esto.');
+  return paraGuardar(() => ({ ...copia.ll, mains: (copia.ll.mains || []).filter(m => m.disp !== disp) }));
+}
+// Copias hechas antes de esta versión (formato 1): se siguen abriendo igual que antes.
+async function abrirCifradaV1(files, codigo) {
+  const items = new Map(), textos = {}; let malos = 0, falta = 0;
   for (const f of files) {
     let z, cab;
     try { z = await leerZip(f); cab = JSON.parse(await sacarTexto(z.get('cabecera.json'))); if (cab.formato !== 'baul-cifrado') throw 0; } catch { malos++; continue; }
     const llave = await C.abrirCopia(cab, codigo);
     if (!llave) { falta++; continue; }
-    codigoCopia = C.codigoDe(llave.s);
     try {
       const d = await C.desJSON(llave.ek, new Uint8Array(await (await sacar(z.get('indice'))).arrayBuffer()));
       for (const i of d.items || []) {
@@ -171,11 +252,12 @@ async function abrirCifrada(files, codigo) {
       Object.assign(textos, d.textos || {});
     } catch { malos++; }
   }
-  if (!items.size && falta) return { necesitaCodigo: true, malos };
+  if (!items.size && falta) return { necesita: true, v1: true, recMal: !!codigo };
   for (const [id, u] of items) enUsb.set('U' + id, u);
-  return { lista: [...items.values()].map(u => ({ ...u.it, falta: !u.e })), textos, malos, codigoCopia, sinLlave: falta };
+  copia = null;
+  return { lista: [...items.values()].map(u => ({ ...u.it, falta: !u.e })), textos, malos, modo: 'main' };
 }
-function cerrarUsb() { for (const id of enUsb.keys()) { const u = urls.get(id); if (u) URL.revokeObjectURL(u); urls.delete(id); soltarMini(id); } enUsb.clear(); }
+function cerrarUsb() { copia = null; for (const id of enUsb.keys()) { const u = urls.get(id); if (u) URL.revokeObjectURL(u); urls.delete(id); soltarMini(id); } enUsb.clear(); }
 const soltarMini = id => { const p = minis.get(id); minis.delete(id); p?.then(u => URL.revokeObjectURL(u)).catch(() => { }); };
 // Las miniaturas se hacen de una en una, para no llenar la memoria del iPhone.
 let cola = Promise.resolve();
@@ -234,7 +316,8 @@ const tel = {
   respaldo: avance => C ? copiaCifrada(tel, avance) : respaldo(tel, avance),
   get exportar() { return C ? undefined : avance => exportar(tel, avance); },
   get boveda() { return !!C; },
-  abrirUsb: (f, codigo) => C ? abrirCifrada(f, codigo) : abrirUsb(f), cerrarUsb,
+  abrirUsb: (f, o) => C ? abrirCifrada(f, o || {}) : abrirUsb(f), cerrarUsb,
+  usb: { info: () => infoCopia(), permisoVer, permisoMain, registrarMain, eliminarMain, puedeTodo: () => !!puedeTodo() },
   vigilar: () => { },
 };
 

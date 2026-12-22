@@ -241,7 +241,7 @@ function menuDonde() {
     h('p.nota', 'Antes de desconectar la USB, espera a que termine de guardar. Si algo quedó a medias, la compu lo repara al abrirla.')), null, 'chico');
 }
 globalThis.baulPartes = (partes, nota) => {
-  const d = dialogo(`Respaldo en ${partes.length} partes`, h('div.form', h('p', 'Tu Baúl es grande, así que el respaldo se dividió. Guarda todas las partes; para traerlo a otro dispositivo, trae cada parte.' + (nota || '')),
+  const d = dialogo(almacen.boveda ? 'Guarda la copia en tu USB' : `Respaldo en ${partes.length} partes`, h('div.form', h('p', almacen.boveda ? (nota || '') + ' El archivo «Renglon-llaves» es el que registra a tu dispositivo como main: sin él, la copia no se puede abrir.' : 'Tu Baúl es grande, así que el respaldo se dividió. Guarda todas las partes; para traerlo a otro dispositivo, trae cada parte.' + (nota || '')),
     h('div.lista-op', partes.map((p, i) => { const b = h('button.b', { onclick: intenta(async () => { await p.guardar(); b.querySelector('small').textContent = '✓ Guardada · ' + tam(p.blob.size); b.classList.add('hecha'); }) }, ico('respaldo'), h('span', `Guardar parte ${i + 1} de ${partes.length}`, h('small', tam(p.blob.size)))); return b; }))), null, 'chico');
 };
 function menuRespaldo() {
@@ -261,35 +261,102 @@ function menuBoveda() {
   const espacio = h('p.nota.espacio', 'Calculando espacio…'), suma = [...M.items.values()].filter(i => !i.usb).reduce((a, i) => a + (i.tam || 0), 0), hayUsb = [...M.items.values()].some(i => i.usb);
   almacen.uso().then(u => { espacio.textContent = u && u.cupo ? `Tus archivos ocupan ${tam(suma)}. Puedes guardar aproximadamente ${tam(Math.max(0, u.cupo - u.usado))} más.` : `Tus archivos ocupan ${tam(suma)}.`; });
   const d = dialogo('Copias y seguridad', h('div.lista-op', espacio,
-    h('button.b', { onclick: intenta(async () => { d.close(); await copiaCifrada(); }) }, ico('usb'), h('span', 'Exportar copia cifrada a una memoria USB', h('small', 'Sin tu dispositivo, tu llave de recuperación o el código que compartas, nadie puede abrirla'))),
-    h('button.b', { onclick: () => { d.close(); abrirMemoria(); } }, ico('usb'), h('span', 'Abrir memoria USB', h('small', 'Elige los .zip «Renglon-copia» de la memoria para buscar en ellos sin copiarlos'))),
+    h('button.b', { onclick: intenta(async () => { d.close(); await copiaCifrada(); }) }, ico('usb'), h('span', 'Exportar copia cifrada a una memoria USB', h('small', 'Queda ligada a este dispositivo (main). Otros solo pueden ver lo que compartas, con un código de 1 minuto'))),
+    h('button.b', { onclick: () => { d.close(); abrirMemoria(); } }, ico('usb'), h('span', 'Abrir memoria USB', h('small', 'Elige la copia «Renglon-copia» (.zip) y el archivo «Renglon-llaves» de tu memoria'))),
     hayUsb && h('button.b', { onclick: () => { d.close(); cerrarMemoria(); } }, ico('x'), h('span', 'Quitar la memoria USB', h('small', 'Deja de mostrar sus archivos para que la desconectes'))),
-    h('button.b', { onclick: () => { d.close(); B().seguridad(); } }, ico('marcar'), h('span', 'Seguridad', h('small', 'Cambiar la combinación o crear una llave de recuperación nueva')))), null, 'chico');
+    h('button.b', { onclick: () => { d.close(); B().seguridad(); } }, ico('marcar'), h('span', 'Seguridad', h('small', 'Combinación, contraseña de rescate y llave de recuperación')))), null, 'chico');
 }
 async function copiaCifrada() {
   tostada('Preparando la copia cifrada…');
-  const r = await almacen.respaldo((a, b) => tostada(`Cifrando la copia: ${Math.round(a / b * 100)} %`));
-  if (r?.msg) tostada(r.msg); else $('.tostada')?.remove();
-  if (r?.codigo) setTimeout(() => { if (!$('dialog[open]')) compartirCopia(r.codigo); }, r.msg ? 1200 : 0);
+  await almacen.respaldo((a, b) => tostada(`Cifrando la copia: ${Math.round(a / b * 100)} %`));
+  $('.tostada')?.remove();
 }
-function compartirCopia(codigo) {
-  const d = dialogo('Compartir esta copia', h('div.compartir',
-    h('p', 'Si vas a entregar esta copia a otra persona en persona, que escanee este código desde su app (Copias y seguridad › Abrir memoria USB).'),
-    (() => { const q = h('div.qr'); q.innerHTML = B().qr(codigo); return q; })(), h('p.codigo', codigo),
-    h('p.nota', 'El código solo abre esta copia, no tus demás archivos. No lo mandes por mensaje junto con la memoria: entrégalo por separado.')),
-    [h('button.b.fuerte', { onclick: () => d.close() }, 'Listo')], 'chico');
-}
-function pedirCodigo() {
+// Tres avisos antes de cambiar los dispositivos main. El último pide escribir una palabra.
+async function tresAvisos(t1, t2, palabra) {
+  if (!await confirmar('Aviso 1 de 3', t1, 'Continuar')) return false;
+  if (!await confirmar('Aviso 2 de 3', t2, 'Sí, continuar')) return false;
   return new Promise(ok => {
-    let r = null; const campo = h('input', { id: 'cod', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'XXXX-XXXX-XXXX-…' }), msg = h('p.nota', { role: 'status' });
-    const foto = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: intenta(async () => { const f = foto.files[0]; foto.value = ''; if (!f) return; msg.textContent = 'Leyendo el código…'; const t = await B().leerQR(f); if (t) { campo.value = t; msg.textContent = 'Código leído.'; } else msg.textContent = 'No se encontró un código en la foto. Acércate más y que salga completo.'; }) });
-    const d = dialogo('Esta copia está cifrada', h('form.form', { onsubmit: e => { e.preventDefault(); r = campo.value; d.close(); } },
-      h('p', 'Se hizo en otro dispositivo. Para abrirla, escanea el código que te compartieron o escribe tu llave de recuperación.'),
-      h('button.b', { type: 'button', onclick: () => foto.click() }, 'Tomar foto del código'), foto,
-      h('div.campo', h('label', { for: 'cod' }, 'Código o llave de recuperación'), campo), msg,
-      h('div.piedlg', h('button.b', { type: 'button', onclick: () => d.close() }, 'Cancelar'), h('button.b.fuerte', { type: 'submit' }, 'Abrir'))), null, 'chico');
+    let r = false; const campo = h('input', { id: 'palabra', type: 'text', autocomplete: 'off', autocapitalize: 'characters' }), si = h('button.b.peligro', { type: 'submit', disabled: true }, 'Confirmar');
+    campo.oninput = () => { si.disabled = campo.value.trim().toUpperCase() !== palabra; };
+    const d = dialogo('Aviso 3 de 3', h('form.form', { onsubmit: e => { e.preventDefault(); if (si.disabled) return; r = true; d.close(); } }, h('p', `Para confirmar, escribe ${palabra}.`), h('div.campo', h('label', { for: 'palabra' }, 'Confirmación'), campo),
+      h('div.piedlg', h('button.b', { type: 'button', onclick: () => d.close() }, 'Cancelar'), si)), null, 'chico');
+    d.addEventListener('close', () => ok(r)); setTimeout(() => campo.focus(), 50);
+  });
+}
+// Último paso: guardar el archivo de llaves en la USB (reemplazando el anterior).
+function guardarEnUsb(r, que) {
+  return new Promise(ok => {
+    let hecho = false;
+    const d = dialogo('Último paso: guardar en la USB', h('div.form', h('p', `Toca «Guardar en la USB», elige «Guardar en Archivos», entra a la carpeta de tu memoria y reemplaza el archivo «Renglon-llaves». ${que || ''}`)),
+      [h('button.b', { onclick: () => d.close() }, 'Cancelar'), h('button.b.fuerte', { onclick: intenta(async () => { await r.guardar(); hecho = true; d.close(); }) }, 'Guardar en la USB')], 'chico');
+    d.addEventListener('close', () => ok(hecho));
+  });
+}
+// Muestra el código de 1 minuto con cuenta regresiva.
+function mostrarCodigo(codigo, creado, titulo, pasos) {
+  const cuenta = h('p.cuenta'), d = dialogo(titulo, h('div.compartir', h('p', 'El permiso ya quedó en tu USB. Ahora:'),
+    h('ol', h('li', 'Quita la USB y conéctala al otro dispositivo.'), h('li', 'Ahí: Copias › Abrir memoria USB, y elige la copia y el archivo «Renglon-llaves».'), h('li', 'Que escriba este código y toque los 4 pasos de entrega que tú le digas en persona.')),
+    h('p.codigo.grande', codigo), cuenta, h('p.nota', 'El código vence en 1 minuto. No lo mandes por mensaje.')), [h('button.b.fuerte', { onclick: () => d.close() }, 'Listo')], 'chico');
+  const t = setInterval(() => { const q = Math.ceil((creado + 60000 - Date.now()) / 1000); cuenta.textContent = q > 0 ? `Vence en ${q} segundos` : 'Este código ya venció.'; if (q <= 0) clearInterval(t); }, 250);
+  d.addEventListener('close', () => clearInterval(t));
+}
+// En otro dispositivo: pedir el código de 1 minuto + 4 pasos, o la llave de recuperación.
+function pedirAcceso(res) {
+  return new Promise(ok => {
+    let r = null;
+    const cod = h('input', { id: 'cod', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'XXXX-XXXX' });
+    const rec = h('input', { id: 'rec', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'XXXX-XXXX-XXXX-…' });
+    const d = dialogo('Esta copia es de otro dispositivo', h('div.form',
+      res.vencido ? h('p.nota.mal', 'Ese código ya venció (dura 1 minuto). Pide uno nuevo al dispositivo main.') : res.codigoMal ? h('p.nota.mal', 'El código o los 4 pasos no coinciden.') : res.recMal ? h('p.nota.mal', 'Esa llave de recuperación no abre esta copia.') : null,
+      h('p', h('b', 'Si te la están compartiendo:'), ' escribe el código de 1 minuto y después toca los 4 pasos de entrega.'),
+      h('div.campo', h('label', { for: 'cod' }, 'Código de 1 minuto'), cod),
+      h('button.b.fuerte', { type: 'button', onclick: () => { if (cod.value.replace(/[^A-Za-z2-7]/g, '').length !== 8) return tostada('El código tiene 8 letras y números.'); r = { codigo: cod.value }; d.close(); } }, 'Siguiente: 4 pasos'),
+      h('p', { style: 'margin-top:14px' }, h('b', 'Si esta copia es tuya'), ' (cambiaste de teléfono): escribe tu llave de recuperación.'),
+      h('div.campo', h('label', { for: 'rec' }, 'Llave de recuperación'), rec),
+      h('button.b', { type: 'button', onclick: () => { if (!rec.value.trim()) return; r = { rec: rec.value }; d.close(); } }, 'Abrir con mi llave')), [h('button.b', { onclick: () => d.close() }, 'Cancelar')], 'chico');
+    d.addEventListener('close', async () => { if (r?.codigo) { const pasos = await B().pasos4('Pasos de entrega'); r = pasos ? { ...r, pasos } : null; } ok(r); });
+  });
+}
+const pedirNombre = () => new Promise(ok => {
+  let r = null; const c = h('input', { id: 'nomdisp', type: 'text', maxLength: 40, value: /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'Mi dispositivo' });
+  const d = dialogo('Nombre de este dispositivo', h('form.form', { onsubmit: e => { e.preventDefault(); r = c.value.trim() || 'Dispositivo'; d.close(); } }, h('p', 'Así aparecerá en la lista de dispositivos main de esta USB.'), h('div.campo', h('label', { for: 'nomdisp' }, 'Nombre'), c), h('div.piedlg', h('button.b.fuerte', { type: 'submit' }, 'Guardar'))), null, 'chico');
+  d.addEventListener('close', () => ok(r));
+});
+async function registrarEste() {
+  const n = await pedirNombre(); if (!n) return;
+  if (!await guardarEnUsb(await almacen.usb.registrarMain(n))) return; tostada('Listo. Este dispositivo ya es main de esta USB.'); pintar();
+}
+async function compartirVer() {
+  const l = [...M.items.values()].filter(i => i.usb && !i.falta).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')); if (!l.length) return tostada('No hay archivos para compartir.');
+  const marcas = new Map(l.map(it => [it.id, h('input', { type: 'checkbox', checked: true })]));
+  const ids = await new Promise(ok => {
+    let r = null; const d = dialogo('Compartir para ver', h('div.form', h('p', 'Elige qué archivos podrá ver el otro dispositivo. Solo podrá verlos con la USB conectada y mientras tenga la app abierta; no podrá guardarlos ni sacarlos.'),
+      h('div.marcas', l.map(it => h('label.n-check', marcas.get(it.id), h('span', it.nombre))))),
+      [h('button.b', { onclick: () => d.close() }, 'Cancelar'), h('button.b.fuerte', { onclick: () => { r = l.filter(it => marcas.get(it.id).checked).map(it => it.id.slice(1)); d.close(); } }, 'Siguiente')], 'chico');
     d.addEventListener('close', () => ok(r));
   });
+  if (!ids?.length) return;
+  const pasos = await B().entrega('Crea 4 pasos de entrega'); if (!pasos) return;
+  const r = await almacen.usb.permisoVer(ids, pasos); if (!await guardarEnUsb(r, 'Al guardarlo empieza a correr el minuto.')) return; mostrarCodigo(r.codigo, r.creado, 'Código para ver archivos');
+}
+async function dispositivosMain() {
+  const info = await almacen.usb.info(); if (!info) return;
+  const fe = ms => new Date(ms).toLocaleDateString('es-MX', { dateStyle: 'medium' });
+  const d = dialogo('Dispositivos main de esta USB', h('div.lista-op',
+    h('p.nota', `Abren esta copia sin código y pueden compartir. Máximo ${info.max}.`),
+    info.mains.map(m => h('div.dispmain', h('span', h('b', m.nombre + (m.esEste ? ' (este)' : '')), h('small', 'Desde ' + fe(m.alta))),
+      h('button.b.chico.peligro', { onclick: intenta(async () => { d.close(); const ultimo = info.mains.length === 1;
+        if (!await tresAvisos(`«${m.nombre}» dejará de abrir esta USB sin código.`, (ultimo ? 'Es el único dispositivo main: después solo podrás abrir la USB con tu llave de recuperación. ' : '') + 'Si ese dispositivo copió antes la USB completa, esa copia vieja la seguiría abriendo; para dejarlo fuera del todo, haz una copia nueva después.', 'ELIMINAR')) return;
+        if (!await guardarEnUsb(await almacen.usb.eliminarMain(m.disp))) return; tostada(`«${m.nombre}» ya no es dispositivo main.`); }) }, 'Eliminar'))),
+    !info.esMain && h('button.b', { onclick: intenta(async () => { d.close(); if (!await tresAvisos('Este dispositivo se agregará como main de esta USB.', 'Podrá abrirla sin código y compartir sus archivos.', 'AGREGAR')) return; await registrarEste(); }) }, h('span', 'Registrar este dispositivo como main', h('small', 'Porque abriste la copia con tu llave de recuperación'))),
+    info.esMain && h('button.b', { onclick: intenta(async () => { d.close();
+      if (!await tresAvisos('Vas a crear un código para agregar OTRO dispositivo como main.', 'Ese dispositivo podrá abrir la USB sin código y compartir tus archivos. Hazlo solo con un dispositivo tuyo o de tu total confianza.', 'AGREGAR')) return;
+      const pasos = await B().entrega('Crea 4 pasos de entrega'); if (!pasos) return;
+      const r = await almacen.usb.permisoMain(pasos, false); if (!await guardarEnUsb(r, 'Al guardarlo empieza a correr el minuto.')) return; mostrarCodigo(r.codigo, r.creado, 'Código para agregar dispositivo main'); }) }, h('span', 'Agregar otro dispositivo main', h('small', 'Código de 1 minuto + 4 pasos de entrega'))),
+    info.esMain && h('button.b', { onclick: intenta(async () => { d.close();
+      if (!await tresAvisos('Vas a mudar el dispositivo main a otro teléfono.', 'Cuando el nuevo se registre, ESTE dispositivo dejará de abrir la USB sin código.', 'MUDAR')) return;
+      const pasos = await B().entrega('Crea 4 pasos de entrega'); if (!pasos) return;
+      const r = await almacen.usb.permisoMain(pasos, true); if (!await guardarEnUsb(r, 'Al guardarlo empieza a correr el minuto.')) return; mostrarCodigo(r.codigo, r.creado, 'Código para mudar el dispositivo main'); }) }, h('span', 'Mudar a otro dispositivo', h('small', 'Para cuando cambias de teléfono y tienes los dos a la mano')))), null, 'chico');
 }
 async function importar(file, z) {
   let items;
@@ -373,35 +440,45 @@ function detalleUsb(it, pre, tx) {
   const p = h('aside.detalle', { 'aria-label': 'Detalle del archivo', tabindex: '-1' },
     h('header', h('span.chip', ico('usb'), ' En la memoria USB'), h('button.ic', { 'aria-label': 'Cerrar', onclick: cerrarDetalle }, ico('x'))),
     pre, h('h2', it.nombre),
-    h('div.acc', ok ? [it.ext === 'pdf' && h('button.b.fuerte', { onclick: () => visorPdf(it) }, 'Ver PDF'), h('button.b' + (it.ext === 'pdf' ? '' : '.fuerte'), { onclick: intenta(() => almacen.abrir(it)) }, it.ext === 'pdf' ? 'Abrir en otra app' : 'Abrir'), h('button.b', { onclick: intenta(() => almacen.copia(it)) }, 'Guardar una copia'), h('button.b', { onclick: traer }, 'Guardar en Baúl')] : []),
-    h('p.nota', ok ? 'Este archivo se lee directo de tu memoria USB y no ocupa espacio en el dispositivo. «Guardar en Baúl» lo copia aquí.' : `Está en la parte ${it.parte} de la exportación. Abre también esa parte desde Respaldo › Abrir memoria USB.`),
+    h('div.acc', ok && it.soloVer ? [it.ext === 'pdf' && h('button.b.fuerte', { onclick: () => visorPdf(it) }, 'Ver PDF')] : ok ? [it.ext === 'pdf' && h('button.b.fuerte', { onclick: () => visorPdf(it) }, 'Ver PDF'), h('button.b' + (it.ext === 'pdf' ? '' : '.fuerte'), { onclick: intenta(() => almacen.abrir(it)) }, it.ext === 'pdf' ? 'Abrir en otra app' : 'Abrir'), h('button.b', { onclick: intenta(() => almacen.copia(it)) }, 'Guardar una copia'), h('button.b', { onclick: traer }, 'Guardar en Baúl')] : []),
+    ok && it.soloVer && tx && !seVe(it) && it.ext !== 'pdf' && it.tipo !== 'audio' && it.tipo !== 'video' && h('button.b', { onclick: () => dialogo(it.nombre, h('pre.textocompleto', tx), null) }, 'Ver todo el texto'),
+    h('p.nota', ok && it.soloVer ? 'Te lo compartieron solo para ver: no se puede guardar, abrir en otra app ni copiar. Se cerrará al salir de la app.' : ok ? 'Este archivo se lee directo de tu memoria USB y no ocupa espacio en el dispositivo. «Guardar en Baúl» lo copia aquí.' : `Está en la parte ${it.parte} de la exportación. Abre también esa parte desde Respaldo › Abrir memoria USB.`),
     h('dl', d('Qué es', UNO[it.tipo] + (it.ext ? ` (${it.ext.toUpperCase()})` : '')), d('Descripción', it.desc), d('Etiquetas', it.etiquetas.join(', ')), d('Zona', z.join(', ')), d('Fecha', fechaBonita(fechaDe(it))), d('Tamaño', tam(it.tam))));
   document.body.append(p); p.focus({ preventScroll: true });
 }
 async function abrirMemoria() {
-  const i = h('input', { type: 'file', multiple: true, hidden: true, accept: '.zip,application/zip' });
+  const i = h('input', { type: 'file', multiple: true, hidden: true, accept: almacen.boveda ? '.zip,.json,application/zip,application/json' : '.zip,application/zip' });
   i.addEventListener('change', intenta(async () => {
     const l = [...i.files]; i.remove(); if (!l.length) return;
     tostada('Leyendo la memoria USB…');
     let res = await almacen.abrirUsb(l);
-    while (res.necesitaCodigo) { $('.tostada')?.remove(); const c = await pedirCodigo(); if (!c) return; tostada('Abriendo la copia…'); res = await almacen.abrirUsb(l, c); if (res.necesitaCodigo) tostada('Ese código no abre esta copia. Revisa que esté completo.'); }
-    const { lista, textos, malos } = res; let n = 0, ya = 0;
+    if (res.faltaLlaves) return tostada('Elige también el archivo «Renglon-llaves» que está junto a la copia en tu USB.');
+    if (res.faltaCopia) return tostada('Elige también la copia «Renglon-copia» (.zip), junto con el archivo de llaves.');
+    while (res.necesita) { $('.tostada')?.remove(); const o = await pedirAcceso(res); if (!o) return; tostada('Abriendo la copia…'); res = await almacen.abrirUsb(l, o); }
+    const { lista = [], textos = {}, malos } = res; let n = 0, ya = 0;
+    usbModo = res.modo || 'main';
     for (const c of lista) {
-      if (M.items.has(c.id)) { ya++; continue; }
+      // En la versión empresarial se muestran aunque ya estén aquí: desde la sección USB se comparte.
+      if (M.items.has(c.id)) { ya++; if (!almacen.boveda) continue; }
       const it = { ...c, id: 'U' + c.id, usb: 1, borrado: 0, imp: !!c.imp, etiquetas: Array.isArray(c.etiquetas) ? c.etiquetas : [], zona: c.zona || {}, desc: c.desc || '' };
       M.poner(it, textos[c.id] || ''); n++;
     }
+    if (almacen.boveda) ya = 0;
     if (!n && !ya) return tostada(malos ? (almacen.boveda ? 'Ese archivo no es una copia cifrada. Elige los .zip «Renglon-copia».' : 'Ese archivo no es una exportación de Baúl. Elige los .zip «Baul-exportado».') : 'La exportación está vacía.');
-    usbCodigo = res.codigoCopia || null;
     limpiarFiltros(true); E.usb = n > 0; pintar();
+    if (usbModo === 'alta') { tostada('Código correcto.'); setTimeout(intenta(async () => { if (await tresAvisos('Este dispositivo se registrará como main de esta USB.', 'Podrá abrirla sin código y compartir sus archivos.', 'AGREGAR')) await registrarEste(); }), 400); return; }
+    if (usbModo === 'rec') { setTimeout(() => tostada('Abriste la copia con tu llave de recuperación. Si cambiaste de teléfono, regístralo como main en «Dispositivos main».'), 300); }
+    if (usbModo === 'ver') return tostada(`Puedes ver ${plural(n, 'archivo', 'archivos')}. Solo mientras tengas la app abierta: no se pueden guardar ni sacar.`);
     tostada(`${plural(n, 'archivo de la USB listo', 'archivos de la USB listos')} para buscar.${ya ? ` ${plural(ya, 'ya estaba', 'ya estaban')} en Baúl.` : ''}${lista.some(c => c.falta) ? ' Faltan partes: ábrelas también para ver todos.' : ''}`);
   }));
   document.body.append(i); i.click();
 }
-let usbCodigo = null;
+let usbModo = null;
+// Lo compartido «solo para ver» desaparece en cuanto la app se va a segundo plano.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && [...M.items.values()].some(i => i.soloVer)) cerrarMemoria(true); });
 // Trae a este dispositivo todos los archivos de la memoria USB que se ven ahora.
 async function traerTodos() {
-  const l = [...M.items.values()].filter(i => i.usb && !i.falta); if (!l.length) return tostada('No hay archivos de la USB que se puedan traer.');
+  const l = [...M.items.values()].filter(i => i.usb && !i.falta && !i.soloVer && !M.items.has(i.id.slice(1))); if (!l.length) return tostada('Todos los archivos de la USB ya están en este dispositivo.');
   const total = l.reduce((a, i) => a + (i.tam || 0), 0), u = almacen.uso && await almacen.uso();
   if (u && u.cupo && total > (u.cupo - u.usado) * 0.95) return avisoEspacio('No hay espacio suficiente', `Estos archivos pesan ${tam(total)} y en este dispositivo solo quedan unos ${tam(Math.max(0, u.cupo - u.usado))}.`);
   let n = 0;
@@ -414,7 +491,7 @@ async function traerTodos() {
   cerrarDetalle(); E.usb = [...M.items.values()].some(i => i.usb); pintar(); setTimeout(colaOCR, 300);
   tostada(`${plural(n, 'archivo guardado', 'archivos guardados')} en este dispositivo.`);
 }
-function cerrarMemoria() { for (const it of [...M.items.values()]) if (it.usb) M.quitar(it.id); almacen.cerrarUsb(); limpiarFiltros(); cerrarDetalle(); pintar(); tostada('Listo. Ya puedes desconectar la memoria USB.'); }
+function cerrarMemoria(callado) { for (const it of [...M.items.values()]) if (it.usb) M.quitar(it.id); almacen.cerrarUsb(); usbModo = null; $('.visor')?.cerrar?.(); limpiarFiltros(); cerrarDetalle(); pintar(); if (!callado) tostada('Listo. Ya puedes desconectar la memoria USB.'); }
 
 /* ---------- visor de PDF dentro de la app ---------- */
 async function visorPdf(it) {
@@ -538,8 +615,10 @@ function pintar() {
       !q && !E.papelera && (() => { const s = h('select.orden', { 'aria-label': 'Ordenar', onchange: () => { orden = s.value; ponerLS('orden', orden); pintar(); } }, Object.entries(NOMORD).map(([k, t]) => h('option', { value: k }, t))); s.value = orden; return s; })(),
       selec ? [h('button.b.chico', { onclick: () => { const vv = ver.filter(r => !r.it.usb), todos = vv.every(r => selec.has(r.it.id)); vv.forEach(r => todos ? selec.delete(r.it.id) : selec.add(r.it.id)); pintar(); } }, ver.filter(r => !r.it.usb).every(r => selec.has(r.it.id)) ? 'Ninguno' : 'Todos'), h('button.b.chico', { onclick: () => { selec = null; pintar(); } }, 'Listo')]
         : h('button.ic', { 'aria-label': 'Seleccionar varios', title: 'Seleccionar varios', onclick: () => { selec = new Set(); pintar(); } }, ico('marcar')),
-      !selec && E.usb && h('button.b.chico', { onclick: intenta(traerTodos) }, 'Guardar todos aquí'),
-      !selec && E.usb && almacen.boveda && usbCodigo && h('button.b.chico', { onclick: () => compartirCopia(usbCodigo) }, 'Compartir copia'),
+      !selec && E.usb && usbModo !== 'ver' && h('button.b.chico', { onclick: intenta(traerTodos) }, 'Guardar todos aquí'),
+      !selec && E.usb && almacen.usb?.puedeTodo() && h('button.b.chico', { onclick: intenta(compartirVer) }, 'Compartir para ver'),
+      !selec && E.usb && almacen.boveda && almacen.usb?.puedeTodo() && h('button.b.chico', { onclick: intenta(dispositivosMain) }, 'Dispositivos main'),
+      !selec && E.usb && usbModo === 'ver' && h('span.nota.solover', 'Solo para ver · se cierra al salir'),
       !selec && E.papelera && h('button.b.peligro', { onclick: () => borrar(its.filter(i => i.borrado)) }, 'Vaciar papelera'), !q && h('button.ic', { 'aria-label': rej ? 'Ver en lista' : 'Ver en cuadrícula', onclick: () => { vista = rej ? 'filas' : 'rejilla'; ponerLS('vista', vista); pintar(); } }, ico(rej ? 'filas' : 'cuadro'))));
     out.push(rej ? h('div.rejilla', ver.map(({ it }) => h('button.carta' + (abierto === it.id ? '.sel' : '') + mc(it.id), { 'data-id': it.id, 'aria-pressed': selec ? String(selec.has(it.id)) : null, onclick: () => toca(it.id) }, h('span.vista', mini(it, ''), it.imp && ico('estrella', 'estre'), selec && h('span.chk', selec.has(it.id) ? '✓' : '')), h('span.pie', h('h3', it.nombre), h('p.datos', it.usb ? 'En la USB · ' : '', fechaBonita(fechaDe(it)))))))
       : h('div', ver.map(r => { const it = r.it, z = zonaTxt(it.zona).slice(0, 2).join(', '); return h('button.fila' + (abierto === it.id ? '.sel' : '') + mc(it.id), { 'data-id': it.id, 'aria-pressed': selec ? String(selec.has(it.id)) : null, onclick: () => toca(it.id) }, h('span.marco-mini', mini(it, '.mini'), selec && h('span.chk', selec.has(it.id) ? '✓' : '')), h('div', h('h3', q && E.modo !== 'frase' ? marcarNombre(it.nombre, q) : it.nombre), h('p.datos', [it.usb && 'En la USB', UNO[it.tipo], z, ...it.etiquetas.slice(0, 3), it.perdido && 'Falta el archivo'].filter(Boolean).join(' · ')), r.frag && h('p.frag', r.enNota && 'En tu descripción: ', r.frag.antes && '…', conMarcas(r.frag.texto, r.frag.marcas), r.frag.despues && '…', r.veces > 1 && h('span.datos', ` (aparece ${r.veces >= 99 ? 'más de 99' : r.veces} veces)`))), h('div.der', it.imp && ico('estrella', 'estre'), h('span', fechaBonita(fechaDe(it))))); })));

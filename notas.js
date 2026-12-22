@@ -95,7 +95,7 @@ function editar(n) {
 
 /* ---------- diálogos simples ---------- */
 function dlg(titulo, cuerpo, botones) {
-  const d = h('dialog.n-dlg', h('div.in', h('h2', titulo), cuerpo), h('div.pie', botones(() => d.close())));
+  const d = h('dialog.n-dlg.notas', h('div.in', h('h2', titulo), cuerpo), h('div.pie', botones(() => d.close())));
   d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); return d;
 }
 const confirmar = (t, p, si) => new Promise(ok => { let r = false; const d = dlg(t, h('p', p), c => [h('button.n-btn', { onclick: c }, 'Cancelar'), h('button.n-btn.fuerte', { onclick: () => { r = true; c(); } }, si)]); d.addEventListener('close', () => ok(r)); });
@@ -107,6 +107,7 @@ function tocar(k) { sec = k; carpeta = null; pintar(); scrollTo(0, 0); paso(k); 
 // Un paso: tocar una sección de abajo o abrir una de las notas que vienen con la app.
 function paso(k) {
   if (grabando) return grabando.paso(k);
+  if (rescate) { if (Date.now() > rescate.hasta) rescate = null; else { rescate.pasos.push(k); if (rescate.pasos.length === V.RESCATE_PASOS) probarRescate(); return; } }
   const n = V.pasos(); if (!n) return;
   ultimos.push(k); if (ultimos.length > n) ultimos.shift();
   if (ultimos.length === n) { cola.push([...ultimos]); if (cola.length > 4) cola.shift(); revisar(); }
@@ -117,22 +118,24 @@ async function revisar() {
   finally { revisando = false; }
 }
 // Graba una combinación con la barra de abajo (o con la réplica, dentro de Baúl). Pide repetirla para confirmar.
-function grabar({ titulo, enBaul }) {
+// fijo: número exacto de pasos (sin elegir). sinConfirmar: para escribir una combinación, no para crearla.
+function grabar({ titulo, enBaul, fijo, sinConfirmar, ayuda }) {
   return new Promise(fin => {
-    let p = [], primera = null, total = 10;
+    let p = [], primera = null, total = fijo || 10;
     const cuantos = h('select', { 'aria-label': 'Cuántos pasos', onchange: () => { total = +cuantos.value; p = p.slice(0, total); act(); } }, Array.from({ length: V.MAXIMO - V.MINIMO + 1 }, (_, i) => h('option', { value: V.MINIMO + i }, String(V.MINIMO + i))));
     cuantos.value = total;
     const elegir = h('label.cuantos', '¿Cuántos pasos? ', cuantos);
     const puntos = h('div.puntos'), info = h('span'), listo = h('button.fuerte', { disabled: true }), borrar = h('button', 'Borrar');
-    const caja = h('div.n-grabando' + (enBaul ? '' : '.abajo'), { role: 'status' }, h('b', titulo), elegir, info, puntos, h('div.acc', h('button', { onclick: () => terminar(null) }, 'Cancelar'), borrar, listo));
+    const caja = h('div.n-grabando.notas' + (enBaul ? '' : '.abajo'), { role: 'status' }, h('b', titulo), elegir, info, puntos, h('div.acc', h('button', { onclick: () => terminar(null) }, 'Cancelar'), borrar, listo));
     const act = () => {
       puntos.textContent = '●'.repeat(p.length) + '○'.repeat(Math.max(0, (primera ? primera.length : total) - p.length));
-      elegir.hidden = !!primera;
-      info.textContent = primera ? `Repítela para confirmar (${p.length} de ${primera.length}).` : p.length >= total ? 'Listo. Toca «Siguiente».' : `Toca secciones de abajo o abre notas que vienen con la app (escribir dentro no cuenta). Pasos: ${p.length} de ${total}.`;
-      listo.textContent = primera ? 'Confirmar' : 'Siguiente'; listo.disabled = p.length !== (primera ? primera.length : total);
+      elegir.hidden = !!primera || !!fijo;
+      info.textContent = ayuda && !primera ? `${ayuda} Pasos: ${p.length} de ${total}.` : primera ? `Repítela para confirmar (${p.length} de ${primera.length}).` : p.length >= total ? 'Listo. Toca «Siguiente».' : `Toca secciones de abajo o abre notas que vienen con la app (escribir dentro no cuenta). Pasos: ${p.length} de ${total}.`;
+      listo.textContent = primera || sinConfirmar ? 'Confirmar' : 'Siguiente'; listo.disabled = p.length !== (primera ? primera.length : total);
     };
     borrar.onclick = () => { p = []; act(); };
     listo.onclick = () => {
+      if (sinConfirmar) return terminar(p);
       if (!primera) { primera = p; p = []; return act(); }
       if (p.join('') !== primera.join('')) { primera = null; p = []; act(); info.textContent = 'No coincidió. Empieza de nuevo.'; return; }
       terminar(p);
@@ -141,12 +144,32 @@ function grabar({ titulo, enBaul }) {
     grabando = { paso: k => { if (p.length < (primera ? primera.length : total)) p.push(k); act(); } };
     let rep = null;
     if (enBaul) { // dentro de Baúl no está la barra de Notas: se muestra una igual
-      rep = h('div.n-grabando', { style: 'top:auto;bottom:calc(env(safe-area-inset-bottom) + 10px)' }, h('div.replica', SECCIONES.map(([k, t, d]) => h('button', { type: 'button', onclick: () => grabando?.paso(k) }, svg(d), t))),
+      rep = h('div.n-grabando.notas', { style: 'top:auto;bottom:calc(env(safe-area-inset-bottom) + 10px)' }, h('div.replica', SECCIONES.map(([k, t, d]) => h('button', { type: 'button', onclick: () => grabando?.paso(k) }, svg(d), t))),
         h('p', { style: 'margin:6px 0 4px;font-size:13px;opacity:.8' }, 'Notas que vienen con la app:'), h('div.replica.notasfijas', FIJAS.map(([k]) => h('button', { type: 'button', onclick: () => grabando?.paso(k) }, '📄 ' + (NOTAS.find(n => n.id === 'fija-' + k)?.titulo || FIJAS.find(f => f[0] === k)[1])))));
       document.body.append(rep);
     }
     document.body.append(caja); act();
   });
+}
+// Pide la contraseña de rescate dos veces. Regresa el texto o null.
+function pedirClave(titulo = 'Contraseña de rescate') {
+  return new Promise(ok => {
+    let r = null;
+    const a = h('input.n-buscar', { type: 'password', autocomplete: 'new-password', maxLength: V.CLAVE_MAX, placeholder: `De ${V.CLAVE_MIN} a ${V.CLAVE_MAX} letras, números o símbolos`, 'aria-label': 'Contraseña de rescate' });
+    const b = h('input.n-buscar', { type: 'password', autocomplete: 'new-password', maxLength: V.CLAVE_MAX, placeholder: 'Escríbela otra vez', 'aria-label': 'Repetir contraseña' });
+    const ver = h('input', { type: 'checkbox', onchange: () => { a.type = b.type = ver.checked ? 'text' : 'password'; } });
+    const msg = h('p.aviso'), boton = h('button.n-btn.fuerte', { disabled: true }, 'Continuar');
+    const act = () => { const v = V.revisarClave(a.value); msg.textContent = !a.value ? 'Se recomienda que tenga más de 8 caracteres.' : !v.ok ? v.msg : b.value && b.value !== a.value ? 'No coinciden.' : v.msg || 'Buena contraseña.'; boton.disabled = !v.ok || a.value !== b.value; };
+    a.oninput = b.oninput = act;
+    const d = dlg(titulo, [h('p', 'Sirve si olvidas tu combinación, solo en este teléfono. Después crearás 4 pasos de rescate que se tocan al final.'), a, b, h('label.n-check', ver, h('span', 'Mostrar')), msg], c => [h('button.n-btn', { onclick: c }, 'Cancelar'), boton]);
+    boton.onclick = () => { r = a.value; d.close(); }; d.addEventListener('close', () => ok(r)); act(); setTimeout(() => a.focus(), 50);
+  });
+}
+// Contraseña + 4 pasos de rescate. Regresa {clave, pasos} o null.
+async function crearRescate(enBaul) {
+  const clave = await pedirClave(); if (!clave) return null;
+  const pasos = await grabar({ titulo: 'Tus 4 pasos de rescate', enBaul, fijo: V.RESCATE_PASOS, ayuda: 'Toca 4 secciones o notas que vienen con la app. Úsalas después de escribir tu contraseña en Buscar.' });
+  return pasos ? { clave, pasos } : null;
 }
 async function mostrarLlave(codigo, nueva) {
   return new Promise(ok => {
@@ -160,8 +183,17 @@ async function mostrarLlave(codigo, nueva) {
     boton.onclick = () => d.close(); d.addEventListener('cancel', e => e.preventDefault()); d.addEventListener('close', ok);
   });
 }
+// Contraseña de rescate: se escribe en Buscar, se toca Buscar y luego se hacen los 4 pasos de rescate.
+let rescate = null;
+async function probarRescate() {
+  const r = rescate; rescate = null;
+  if (await V.probarRescate(r.clave, r.pasos) !== 'ok') return;
+  const p = await grabar({ titulo: 'Crea tu combinación nueva' }); if (!p) return location.reload();
+  await V.cambiarComb(p); abrirBaul();
+}
 async function intentarLlave(texto) {
-  if (!V.pareceCodigo(texto) || !V.pasos()) return;
+  if (!V.pasos()) return;
+  if (!V.pareceCodigo(texto)) { const n = [...texto].length; if (V.hayRescate() && n >= V.CLAVE_MIN && n <= V.CLAVE_MAX) rescate = { clave: texto, pasos: [], hasta: Date.now() + 120000 }; return; }
   if (!await V.recuperar(texto)) return;
   // Llave de recuperación correcta: se crea una combinación nueva y se entra.
   const p = await grabar({ titulo: 'Crea tu combinación nueva' }); if (!p) return location.reload();
@@ -177,13 +209,14 @@ function guia() {
       h('li', 'Escribir dentro de una nota no cuenta para la combinación. Las notas que vienen con la app puedes editarlas, pero no borrarlas.'),
       h('li', 'Cada vez que quieras entrar a tus archivos, repites ese recorrido. Si te equivocas, sigue tocando: la app solo revisa tus últimos pasos.'),
       h('li', 'Al salir de la app o tocar «Bloquear», todo vuelve a esconderse.'),
+      h('li', 'Crearás una contraseña de rescate (de 4 a 15 caracteres; se recomienda más de 8) y 4 pasos de rescate. Si olvidas tu combinación: escribe la contraseña en «Buscar», toca Buscar y haz tus 4 pasos. Solo funciona en este teléfono.'),
       h('li', 'Te daremos una llave de recuperación. Guárdala: es la única forma de entrar si olvidas tu combinación.')),
     h('p.aviso', 'Usa esta versión para proteger información confidencial (por ejemplo, contra robo o pérdida del teléfono). No está hecha para ocultar información que la ley o una autoridad te pidan entregar. Mientras ves un archivo, alguien podría tomar una captura de pantalla: cuida quién está cerca.')],
-    c => [h('button.n-btn.fuerte', { onclick: async () => { c(); const p = await grabar({ titulo: 'Crea tu combinación' }); if (!p) return guia(); const codigo = await V.crear(p); await mostrarLlave(codigo); listoPrimera(); } }, 'Crear mi combinación')]);
+    c => [h('button.n-btn.fuerte', { onclick: async () => { c(); const p = await grabar({ titulo: 'Crea tu combinación' }); if (!p) return guia(); const r = await crearRescate(); if (!r) return guia(); const codigo = await V.crear(p); await V.crearRescate(r.clave, r.pasos); await mostrarLlave(codigo); listoPrimera(); } }, 'Crear mi combinación')]);
   d.addEventListener('cancel', e => e.preventDefault());
 }
 function listoPrimera() {
-  dlg('Todo listo', [h('p', 'Desde ahora la app se verá como Renglón, una app de notas. Para entrar a tus archivos, repite tu combinación en la barra de abajo.'), h('p', 'Si olvidas la combinación: escribe tu llave de recuperación en «Buscar» y toca Buscar.')],
+  dlg('Todo listo', [h('p', 'Desde ahora la app se verá como Renglón, una app de notas. Para entrar a tus archivos, repite tu combinación en la barra de abajo.'), h('p', 'Si olvidas la combinación: escribe tu contraseña de rescate en «Buscar», toca Buscar y haz tus 4 pasos. También puedes escribir ahí tu llave de recuperación.')],
     c => [h('button.n-btn.fuerte', { onclick: () => { c(); abrirBaul(); } }, 'Entrar a mis archivos')]);
 }
 
@@ -191,7 +224,10 @@ function listoPrimera() {
 async function abrirBaul() {
   const { usarBoveda } = await import('./almacen-movil.js');
   usarBoveda(V.capa);
-  globalThis.BAUL_BOVEDA = { bloquear: () => location.reload(), seguridad, qr, leerQR };
+  globalThis.BAUL_BOVEDA = { bloquear: () => location.reload(), seguridad, qr, leerQR,
+    // Para compartir y dispositivos main: grabar una combinación de entrega (con confirmación) o escribirla (sin confirmación).
+    entrega: titulo => grabar({ titulo, enBaul: true, fijo: 4, ayuda: 'Toca 4 secciones o notas. Díselos en persona a quien recibe.' }),
+    pasos4: titulo => grabar({ titulo, enBaul: true, fijo: 4, sinConfirmar: true, ayuda: 'Toca los 4 pasos que te dijeron.' }) };
   document.title = 'Renglón';
   document.body.className = '';
   document.head.append(h('link', { rel: 'stylesheet', href: 'estilo.css' }));
@@ -203,6 +239,7 @@ function seguridad() {
     h('div.lista-op',
       h('p.nota', `Tu combinación tiene ${V.pasos()} pasos.`),
       h('button.b', { onclick: async () => { d.close(); const p = await grabar({ titulo: 'Combinación nueva', enBaul: true }); if (!p) return; await V.cambiarComb(p); globalThis.baulAviso?.('Listo. Desde ahora usa tu combinación nueva.'); } }, h('span', 'Cambiar la combinación', h('small', 'Tus archivos siguen igual; solo cambia el recorrido para entrar'))),
+      h('button.b', { onclick: async () => { d.close(); const r = await crearRescate(true); if (!r) return; await V.crearRescate(r.clave, r.pasos); globalThis.baulAviso?.('Listo. Tu contraseña de rescate quedó guardada.'); } }, h('span', V.hayRescate() ? 'Cambiar la contraseña de rescate' : 'Crear contraseña de rescate', h('small', 'Contraseña de 4 a 15 caracteres más 4 pasos, por si olvidas tu combinación. Solo en este teléfono'))),
       h('button.b', { onclick: async () => { d.close(); await mostrarLlave(await V.nuevaRecuperacion(), true); } }, h('span', 'Crear una llave de recuperación nueva', h('small', 'La anterior deja de servir en este dispositivo. Las copias que ya hiciste siguen abriéndose con la llave que tenían'))),
       h('button.b', { onclick: () => location.reload() }, h('span', 'Bloquear ahora', h('small', 'Vuelve a la pantalla de Renglón')))));
   d.className = 'chico'; d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();

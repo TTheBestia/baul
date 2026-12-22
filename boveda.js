@@ -70,7 +70,18 @@ const abrirDB = () => db ??= new Promise((ok, mal) => { const r = indexedDB.open
 const leerReg = async () => { const d = await abrirDB(); return new Promise((ok, mal) => { const r = d.transaction('k').objectStore('k').get('boveda'); r.onsuccess = () => ok(r.result || null); r.onerror = () => mal(r.error); }); };
 const ponerReg = async v => { const d = await abrirDB(); return new Promise((ok, mal) => { const t = d.transaction('k', 'readwrite', { durability: 'strict' }); t.objectStore('k').put(v, 'boveda'); t.oncomplete = ok; t.onerror = t.onabort = () => mal(t.error); }); };
 
-export const MINIMO = 8, MAXIMO = 15;
+export const MINIMO = 8, MAXIMO = 15, RESCATE_PASOS = 4, CLAVE_MIN = 4, CLAVE_MAX = 15, CLAVE_SUGERIDA = 9;
+// Contraseñas que se adivinan al instante: no se aceptan.
+const OBVIAS = new Set(['1234', '4321', '0000', '1111', '2222', '1212', '6969', '12345', '54321', '00000', '11111', '123456', '1234567', '12345678', '123456789', '1234567890', '654321', '111111', '000000', '121212', '123123', 'qwerty', 'qwerty123', 'abc123', 'abcdef', 'password', 'contraseña', 'contrasena', 'iloveyou', 'teamo', 'mexico', 'admin', 'renglon', 'renglón', 'baul', 'baúl', 'hola123', 'notas123']);
+export function revisarClave(c) {
+  const t = String(c);
+  if ([...t].length < CLAVE_MIN) return { ok: false, msg: `Debe tener al menos ${CLAVE_MIN} caracteres.` };
+  if ([...t].length > CLAVE_MAX) return { ok: false, msg: `Puede tener máximo ${CLAVE_MAX} caracteres.` };
+  const b = t.toLowerCase();
+  const seguida = [...b].every((ch, i, a) => !i || ch.charCodeAt(0) - a[i - 1].charCodeAt(0) === b.charCodeAt(1) - b.charCodeAt(0)) && Math.abs(b.charCodeAt(1) - b.charCodeAt(0)) <= 1;
+  if (OBVIAS.has(b) || seguida) return { ok: false, msg: 'Es muy fácil de adivinar. Usa otra.' };
+  return { ok: true, debil: [...t].length < CLAVE_SUGERIDA, msg: [...t].length < CLAVE_SUGERIDA ? 'Se recomienda que tenga más de 8 caracteres.' : '' };
+}
 let reg = null, interior = null, DK = null, K = null;
 const secuencia = pasos => pasos.join('');
 
@@ -115,6 +126,26 @@ export async function nuevaRecuperacion() {
 }
 export const abierta = () => !!K;
 
+/* ---------- contraseña de rescate + mini combinación (solo en este dispositivo) ---------- */
+export const hayRescate = () => !!reg?.porRes;
+export async function crearRescate(clave, p) {
+  if (!DK) throw new Error('Bloqueada');
+  const sal = rnd(16), kr = await aes(await argon(clave + '\u0000' + secuencia(p), sal));
+  reg = { ...reg, salRes: sal, porRes: await cif(reg.devk, await cif(kr, DK)), intentos: 0, esperaHasta: 0, resMod: Date.now() }; await ponerReg(reg);
+}
+// Regresa 'ok', 'mal' o 'espera' (demasiados intentos seguidos).
+export async function probarRescate(clave, p) {
+  reg ??= await leerReg(); if (!reg?.porRes) return 'mal';
+  if (Date.now() < (reg.esperaHasta || 0)) return 'espera';
+  try {
+    const dentro = await des(reg.devk, reg.porRes), kr = await aes(await argon(clave + '\u0000' + secuencia(p), reg.salRes));
+    await abrirCon(await des(kr, dentro)); reg = { ...reg, intentos: 0, esperaHasta: 0 }; await ponerReg(reg); return 'ok';
+  } catch {
+    const n = (reg.intentos || 0) + 1, espera = n >= 5 ? Math.min(24 * 3600e3, 30e3 * 2 ** (n - 5)) : 0;
+    reg = { ...reg, intentos: n, esperaHasta: espera ? Date.now() + espera : 0 }; await ponerReg(reg); return 'mal';
+  }
+}
+
 /* ---------- capa que usa el almacén para cifrar lo que guarda ---------- */
 export const capa = {
   item: async it => ({ id: it.id, c: await cif(K, enc.encode(JSON.stringify(it))) }),
@@ -139,6 +170,34 @@ export const capa = {
     return null;
   },
   codigoDe: s => aCodigo(s),
+  b64, deB64,
+  // --- Copias v2: vinculadas a dispositivos main, con llave por archivo y permisos de 1 minuto ---
+  async miDisp() { if (!reg.disp) { reg = { ...reg, disp: b64(rnd(9)) }; await ponerReg(reg); } return reg.disp; },
+  async desdeS(s) { return { s, ek: await hkdf(s, 'baul-copia') }; },
+  async entradaMain(s, nombre) { return { disp: await capa.miDisp(), nombre: nombre || 'Dispositivo', alta: Date.now(), porMi: b64(await cif(K, s)), porRec: b64(reg.porRec) }; },
+  async nuevaCopia2(nombre) { const s = rnd(20), ek = await hkdf(s, 'baul-copia'); return { s, ek, prueba: b64(await cif(ek, enc.encode('baul'))), main: await capa.entradaMain(s, nombre) }; },
+  async verificar(ll, s) { const ek = await hkdf(s, 'baul-copia'); try { await des(ek, deB64(ll.prueba)); return { s, ek }; } catch { return null; } },
+  // Este dispositivo es main si alguna entrada se abre con su llave de datos.
+  async comoMain(ll) {
+    const yo = reg?.disp;
+    for (const m of [...(ll.mains || [])].sort((a, b) => (b.disp === yo) - (a.disp === yo))) { try { const r = await capa.verificar(ll, await des(K, deB64(m.porMi))); if (r) return { ...r, disp: m.disp }; } catch { } }
+    return null;
+  },
+  async conRecuperacion(ll, codigo) {
+    const u = deCodigo(codigo); if (!u) return null; const kr = await hkdf(u, 'baul-recuperacion');
+    for (const m of ll.mains || []) { try { const dk = await des(kr, deB64(m.porRec)); const r = await capa.verificar(ll, await des(await aes(dk), deB64(m.porMi))); if (r) return { ...r, disp: m.disp }; } catch { } }
+    return null;
+  },
+  async llaveArchivo() { const raw = rnd(32); return { raw, k: await aes(raw) }; },
+  importar: raw => aes(raw),
+  codigoCorto: () => aCodigo(rnd(5)).slice(0, 9), // 8 caracteres: XXXX-XXXX
+  async permiso(codigo, pasos, carga) {
+    const sal = rnd(16), k = await aes(await argon(String(codigo).toUpperCase().replace(/[^A-Z2-7]/g, '') + '\u0000' + secuencia(pasos), sal));
+    return { sal: b64(sal), carga: b64(await cif(k, enc.encode(JSON.stringify(carga)))) };
+  },
+  async abrirPermiso(p, codigo, pasos) {
+    try { const k = await aes(await argon(String(codigo).toUpperCase().replace(/[^A-Z2-7]/g, '') + '\u0000' + secuencia(pasos), deB64(p.sal))); return JSON.parse(dec.decode(await des(k, deB64(p.carga)))); } catch { return null; }
+  },
   cifJSON: async (k, o) => cif(k, enc.encode(JSON.stringify(o))),
   desJSON: async (k, u) => JSON.parse(dec.decode(await des(k, u))),
   cifBlob, desBlob,
