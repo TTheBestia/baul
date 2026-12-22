@@ -1,0 +1,84 @@
+/* Renglón: la cara visible de la versión empresarial. Diseño propio: papel crema, tinta azul y acento terracota. */
+@font-face{font-family:Titulo;src:url(titulo.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:Texto;src:url(texto.woff2) format("woff2");font-weight:200 800;font-display:swap}
+body.notas{--fondo:#f3ede2;--tarjeta:#fffaf2;--texto:#1f2a44;--suave:#6b6f7c;--linea:#e2d8c6;--tinta:#2b3a67;--acento:#c4553a;--chip:#ebe2d2;
+  margin:0;background:var(--fondo);color:var(--texto);font:16.5px/1.45 Texto,system-ui,sans-serif;-webkit-text-size-adjust:100%;min-height:100vh}
+body.notas.oscuro{--fondo:#171b26;--tarjeta:#212737;--texto:#ece6da;--suave:#9aa0ad;--linea:#323a4f;--tinta:#9fb0e6;--acento:#e0795f;--chip:#2c3448}
+@media (prefers-color-scheme:dark){body.notas.sistema{--fondo:#171b26;--tarjeta:#212737;--texto:#ece6da;--suave:#9aa0ad;--linea:#323a4f;--tinta:#9fb0e6;--acento:#e0795f;--chip:#2c3448}}
+body.notas.letra-chica{font-size:15px}body.notas.letra-grande{font-size:19.5px}
+.notas *{box-sizing:border-box}
+.notas button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.notas input,.notas textarea,.notas select{font:inherit;color:inherit}
+/* encabezado: marca pequeña arriba y sección debajo */
+.n-cab{position:sticky;top:0;z-index:2;background:var(--fondo);padding:calc(env(safe-area-inset-top) + 10px) 18px 10px;display:flex;align-items:flex-end;gap:10px;border-bottom:1px solid var(--linea)}
+.n-cab .marca{display:block;font:700 12px Titulo,system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--acento)}
+.n-cab h1{font:700 1.45em/1.1 Titulo,system-ui,sans-serif;margin:2px 0 0;color:var(--tinta)}
+.n-cab .tit{flex:1}
+.n-cab .accion{color:var(--tinta);font-size:.9em;font-weight:700;padding:7px 12px;border-radius:999px;background:var(--chip)}
+.n-cuerpo{padding:14px 14px calc(110px + env(safe-area-inset-bottom))}
+/* notas como tarjetas separadas con borde de color */
+.n-lista{display:flex;flex-direction:column;gap:10px}
+.n-nota{display:block;width:100%;text-align:left;padding:12px 14px 10px 16px;border-radius:14px;background:var(--tarjeta);border:1px solid var(--linea);border-left:5px solid var(--tinta)}
+.n-nota.fav{border-left-color:var(--acento)}
+.n-nota b{display:block;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.n-nota small{color:var(--suave);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:.86em;margin-top:2px}
+.n-nota .pie{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:.75em;color:var(--suave)}
+.n-nota .chipc{background:var(--chip);border-radius:999px;padding:1px 9px}
+.n-vacio{color:var(--suave);text-align:center;padding:48px 12px}
+.n-grupo{color:var(--acento);font:700 .72em Titulo,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.12em;margin:18px 4px 8px}
+.n-caja{background:var(--tarjeta);border:1px solid var(--linea);border-radius:14px;overflow:hidden}
+.n-fila{display:flex;align-items:center;justify-content:space-between;width:100%;padding:13px 14px;border-bottom:1px solid var(--linea);text-align:left}
+.n-fila:last-child{border-bottom:0}.n-fila span{color:var(--suave)}
+.n-fila select{border:0;background:var(--chip);border-radius:8px;padding:4px 8px;color:var(--texto)}
+.n-carpetas{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.n-carpeta{background:var(--tarjeta);border:1px solid var(--linea);border-radius:14px;padding:14px;text-align:left;display:flex;flex-direction:column;gap:6px}
+.n-carpeta b{font-weight:700}.n-carpeta span{color:var(--suave);font-size:.85em}
+.n-carpeta i{width:26px;height:6px;border-radius:3px;background:var(--acento)}
+.n-buscar{width:100%;padding:11px 14px;border-radius:12px;border:1px solid var(--linea);background:var(--tarjeta);margin-bottom:12px}
+/* barra inferior flotante en forma de cápsula */
+.n-barra{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:3;display:grid;grid-template-columns:repeat(6,1fr);background:var(--tinta);border-radius:22px;padding:6px;box-shadow:0 8px 24px #1f2a4433}
+.n-barra button{display:flex;flex-direction:column;align-items:center;gap:1px;font-size:10px;color:#d9def0;padding:6px 0;border-radius:16px;min-height:50px}
+.n-barra button[aria-current=true]{background:var(--fondo);color:var(--tinta);font-weight:700}
+.n-barra svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.n-mas{position:fixed;right:18px;bottom:calc(88px + env(safe-area-inset-bottom));padding:12px 18px!important;border-radius:16px;background:var(--acento)!important;color:#fff!important;font-weight:700!important;box-shadow:0 6px 16px #c4553a55;z-index:3}
+/* editor */
+.n-editor{position:fixed;inset:0;z-index:5;background:var(--tarjeta);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+.n-editor header{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--linea)}
+.n-editor header button{color:var(--tinta);padding:7px 11px;font-weight:700;border-radius:999px;background:var(--chip);font-size:.88em}
+.n-editor header .esp{flex:1}
+.n-editor input{border:0;font:700 1.35em Titulo,system-ui,sans-serif;color:var(--tinta);padding:16px 18px 2px;background:none;outline:0}
+.n-editor textarea{flex:1;border:0;padding:10px 18px calc(20px + env(safe-area-inset-bottom));resize:none;background:none;outline:0;line-height:1.6}
+.n-editor .meta{color:var(--acento);font-size:.78em;font-weight:700;padding:0 18px}
+/* diálogos */
+.n-dlg{border:0;border-radius:18px;padding:0;max-width:min(92vw,460px);width:100%;background:var(--tarjeta);color:var(--texto)}
+.n-dlg::backdrop{background:#1f2a4466}
+.n-dlg .in{padding:20px 20px 16px;max-height:78vh;overflow:auto}
+.n-dlg h2{margin:0 0 10px;font:700 1.2em Titulo,system-ui,sans-serif;color:var(--tinta)}
+.n-dlg p{margin:0 0 10px}.n-dlg ol{padding-left:1.2em;margin:0 0 10px}.n-dlg li{margin-bottom:6px}
+.n-dlg .aviso{background:var(--chip);border-left:4px solid var(--acento);border-radius:10px;padding:10px 12px;font-size:.9em}
+.n-dlg .pie{display:flex;gap:8px;justify-content:flex-end;padding:0 20px 18px;flex-wrap:wrap}
+.n-dlg pre{white-space:pre-wrap;font-size:12px;line-height:1.4;max-height:60vh;overflow:auto;background:var(--fondo);padding:10px;border-radius:10px}
+.n-btn{padding:10px 16px!important;border-radius:12px;background:var(--chip)!important;font-weight:700}
+.n-btn.fuerte{background:var(--tinta)!important;color:#fff!important}
+.n-btn:disabled{opacity:.45}
+.n-llave{font:700 1.05em ui-monospace,Menlo,monospace;letter-spacing:.04em;background:var(--fondo);border-radius:10px;padding:12px;text-align:center;word-break:break-all;user-select:all;-webkit-user-select:all}
+/* grabación de la combinación */
+.n-grabando{position:fixed;left:10px;right:10px;top:calc(env(safe-area-inset-top) + 8px);z-index:1000;background:#1f2a44;color:#fff;border-radius:16px;padding:12px 14px;box-shadow:0 6px 20px #0005;font-size:15px}
+.n-grabando.abajo{top:auto;bottom:calc(env(safe-area-inset-bottom) + 84px)}
+.n-grabando b{display:block;margin-bottom:4px}
+.n-grabando .puntos{letter-spacing:3px;min-height:1.2em;margin:4px 0 8px;word-break:break-all}
+.n-grabando .acc{display:flex;gap:8px;justify-content:flex-end}
+.n-grabando button{background:#ffffff22!important;color:#fff!important;padding:7px 12px!important;border-radius:10px}
+.n-grabando button.fuerte{background:#e0795f!important;color:#fff!important;font-weight:700}
+.n-grabando button:disabled{opacity:.4}
+.n-grabando .cuantos{display:flex;align-items:center;gap:8px;margin:2px 0 6px}
+.n-grabando .cuantos select{background:#ffffff22;color:#fff;border:0;border-radius:8px;padding:4px 8px}
+.n-check{display:flex;gap:10px;align-items:flex-start;margin:6px 0 4px}
+.n-check input{width:22px;height:22px;margin-top:2px;flex:none;accent-color:var(--tinta)}
+/* réplica de la barra para grabar dentro de la bóveda */
+.replica{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.replica button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 4px;border-radius:12px;background:#ffffff1a;font-size:13px;border:1px solid #ffffff22;color:inherit;font:inherit}
+.replica svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.replica.notasfijas button{font-size:12.5px;padding:9px 4px}
+.compartir .qr{display:flex;justify-content:center;margin:8px 0}.compartir .qr svg{width:min(70vw,260px);height:auto;background:#fff;padding:8px;border-radius:8px}
+.compartir .codigo,.llavebox{font:600 1em ui-monospace,Menlo,monospace;text-align:center;word-break:break-all;user-select:all;-webkit-user-select:all;background:#0000000d;border-radius:8px;padding:10px}

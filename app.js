@@ -12,7 +12,7 @@ function h(sel, at, ...hijos) {
   e.append(...hijos.flat(3).filter(x => x != null && x !== false)); return e;
 }
 const ICO = {
-  lupa: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', reloj: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>',
+  lupa: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>', candado: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', reloj: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>',
   mas: '<path d="M12 5v14M5 12h14"/>', estrella: '<path d="m12 3.500 2.600 5.400 5.900.8-4.300 4.100 1.100 5.900L12 16.800l-5.300 2.900 1.100-5.900L3.500 9.700l5.900-.8z"/>', todo: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
   foto: '<path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z"/><circle cx="12" cy="13" r="3.300"/>', imagen: '<rect x="4" y="5" width="16" height="14" rx="1.500"/><path d="m4 16 4.500-4.500 4 4 2.500-2.500 5 5"/><circle cx="15" cy="9" r="1.200"/>',
   pdf: '<path d="M6 3.500h8l4 4v13H6zM14 3.500v4h4"/>', documento: '<path d="M6 3.500h8l4 4v13H6zM9 11h6M9 14h6M9 17h4"/>', tabla: '<rect x="4" y="5" width="16" height="14" rx="1.500"/><path d="M4 10h16M4 14.500h16M10 5v14"/>',
@@ -24,7 +24,7 @@ const ICO = {
 };
 function ico(n, cl = '') { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i ' + cl); s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICO[n]; return s; }
 const leerLS = (k, d) => { try { return JSON.parse(localStorage.getItem('baul.' + k)) ?? d; } catch { return d; } };
-const ponerLS = (k, v) => { try { localStorage.setItem('baul.' + k, JSON.stringify(v)); } catch { } };
+const ponerLS = (k, v) => { if (globalThis.BAUL_BOVEDA && k === 'recientes') return; try { localStorage.setItem('baul.' + k, JSON.stringify(v)); } catch { } };
 const tam = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
 const fechaBonita = f => { const [a, m, d] = f.split('-').map(Number); return new Date(a, m - 1, d).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }); };
 const zonaTxt = z => [...NIVELES].reverse().map(n => z?.[n]).filter(Boolean);
@@ -70,7 +70,7 @@ async function terminado(guardados, sinTexto) {
   const d = dialogo(n === 1 ? 'Archivo guardado' : 'Archivos guardados', h('div.listo',
     h('p.grande', '✓ ', n === 1 ? 'Tu archivo ya se encuentra guardado exitosamente en Baúl.' : `Tus ${n} archivos ya se encuentran guardados exitosamente en Baúl.`),
     h('p', 'Te recomendamos borrar los originales de Fotos o Archivos para no ocupar el doble de espacio.'),
-    h('p.nota', 'Si los borras, Baúl tendrá la única copia: exporta a una memoria USB de vez en cuando (Respaldo › Exportar a una memoria USB).'),
+    h('p.nota', almacen.boveda ? 'Si los borras, esta app tendrá la única copia: exporta una copia cifrada a una memoria USB de vez en cuando (Copias › Exportar copia cifrada).' : 'Si los borras, Baúl tendrá la única copia: exporta a una memoria USB de vez en cuando (Respaldo › Exportar a una memoria USB).'),
     sinTexto ? h('p.nota', `${plural(sinTexto, 'PDF no tiene', 'PDF no tienen')} texto que leer.`) : null),
     [n === 1 && h('button.b', { onclick: () => { d.close(); detalle(guardados[0].id); } }, 'Ver'), h('button.b.fuerte', { onclick: () => d.close() }, 'Entendido')], 'chico');
 }
@@ -245,6 +245,7 @@ globalThis.baulPartes = (partes, nota) => {
     h('div.lista-op', partes.map((p, i) => { const b = h('button.b', { onclick: intenta(async () => { await p.guardar(); b.querySelector('small').textContent = '✓ Guardada · ' + tam(p.blob.size); b.classList.add('hecha'); }) }, ico('respaldo'), h('span', `Guardar parte ${i + 1} de ${partes.length}`, h('small', tam(p.blob.size)))); return b; }))), null, 'chico');
 };
 function menuRespaldo() {
+  if (almacen.boveda) return menuBoveda();
   const espacio = h('p.nota.espacio', 'Calculando espacio…'), suma = [...M.items.values()].reduce((a, i) => a + (i.tam || 0), 0);
   (almacen.uso ? almacen.uso() : Promise.resolve(null)).then(u => { espacio.textContent = u && u.cupo ? `Tus archivos ocupan ${tam(suma)}. Puedes guardar aproximadamente ${tam(Math.max(0, u.cupo - u.usado))} más en este dispositivo.` : `Tus archivos ocupan ${tam(suma)}.`; });
   const d = dialogo('Respaldo', h('div.lista-op', espacio,
@@ -253,6 +254,42 @@ function menuRespaldo() {
     almacen.abrirUsb && [...M.items.values()].some(i => i.usb) && h('button.b', { onclick: () => { d.close(); cerrarMemoria(); } }, ico('x'), h('span', 'Quitar la memoria USB', h('small', 'Deja de mostrar sus archivos para que la desconectes'))),
     almacen.exportar && h('button.b', { onclick: intenta(async () => { d.close(); tostada('Preparando la exportación…'); const m = await almacen.exportar((a, b) => tostada(`Preparando la exportación: ${Math.round(a / b * 100)} %`)); if (m) tostada(m); else $('.tostada')?.remove(); }) }, ico('usb'), h('span', 'Exportar a una memoria USB', h('small', 'Tus archivos con su nombre, en carpetas por tipo, más un índice. Se abren en cualquier compu'))),
     h('button.b', { onclick: () => { d.close(); const i = h('input', { type: 'file', hidden: true, onchange: intenta(async () => { const f = i.files[0]; i.remove(); if (f) await importar(f); }) }); document.body.append(i); i.click(); } }, ico('mas'), h('span', 'Traer un respaldo', h('small', 'Suma lo que falte; sirve para pasar archivos entre compu y celular')))), null, 'chico');
+}
+// Versión empresarial: copias cifradas, memoria USB cifrada y seguridad.
+const B = () => globalThis.BAUL_BOVEDA;
+function menuBoveda() {
+  const espacio = h('p.nota.espacio', 'Calculando espacio…'), suma = [...M.items.values()].filter(i => !i.usb).reduce((a, i) => a + (i.tam || 0), 0), hayUsb = [...M.items.values()].some(i => i.usb);
+  almacen.uso().then(u => { espacio.textContent = u && u.cupo ? `Tus archivos ocupan ${tam(suma)}. Puedes guardar aproximadamente ${tam(Math.max(0, u.cupo - u.usado))} más.` : `Tus archivos ocupan ${tam(suma)}.`; });
+  const d = dialogo('Copias y seguridad', h('div.lista-op', espacio,
+    h('button.b', { onclick: intenta(async () => { d.close(); await copiaCifrada(); }) }, ico('usb'), h('span', 'Exportar copia cifrada a una memoria USB', h('small', 'Sin tu dispositivo, tu llave de recuperación o el código que compartas, nadie puede abrirla'))),
+    h('button.b', { onclick: () => { d.close(); abrirMemoria(); } }, ico('usb'), h('span', 'Abrir memoria USB', h('small', 'Elige los .zip «Renglon-copia» de la memoria para buscar en ellos sin copiarlos'))),
+    hayUsb && h('button.b', { onclick: () => { d.close(); cerrarMemoria(); } }, ico('x'), h('span', 'Quitar la memoria USB', h('small', 'Deja de mostrar sus archivos para que la desconectes'))),
+    h('button.b', { onclick: () => { d.close(); B().seguridad(); } }, ico('marcar'), h('span', 'Seguridad', h('small', 'Cambiar la combinación o crear una llave de recuperación nueva')))), null, 'chico');
+}
+async function copiaCifrada() {
+  tostada('Preparando la copia cifrada…');
+  const r = await almacen.respaldo((a, b) => tostada(`Cifrando la copia: ${Math.round(a / b * 100)} %`));
+  if (r?.msg) tostada(r.msg); else $('.tostada')?.remove();
+  if (r?.codigo) setTimeout(() => { if (!$('dialog[open]')) compartirCopia(r.codigo); }, r.msg ? 1200 : 0);
+}
+function compartirCopia(codigo) {
+  const d = dialogo('Compartir esta copia', h('div.compartir',
+    h('p', 'Si vas a entregar esta copia a otra persona en persona, que escanee este código desde su app (Copias y seguridad › Abrir memoria USB).'),
+    (() => { const q = h('div.qr'); q.innerHTML = B().qr(codigo); return q; })(), h('p.codigo', codigo),
+    h('p.nota', 'El código solo abre esta copia, no tus demás archivos. No lo mandes por mensaje junto con la memoria: entrégalo por separado.')),
+    [h('button.b.fuerte', { onclick: () => d.close() }, 'Listo')], 'chico');
+}
+function pedirCodigo() {
+  return new Promise(ok => {
+    let r = null; const campo = h('input', { id: 'cod', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'XXXX-XXXX-XXXX-…' }), msg = h('p.nota', { role: 'status' });
+    const foto = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: intenta(async () => { const f = foto.files[0]; foto.value = ''; if (!f) return; msg.textContent = 'Leyendo el código…'; const t = await B().leerQR(f); if (t) { campo.value = t; msg.textContent = 'Código leído.'; } else msg.textContent = 'No se encontró un código en la foto. Acércate más y que salga completo.'; }) });
+    const d = dialogo('Esta copia está cifrada', h('form.form', { onsubmit: e => { e.preventDefault(); r = campo.value; d.close(); } },
+      h('p', 'Se hizo en otro dispositivo. Para abrirla, escanea el código que te compartieron o escribe tu llave de recuperación.'),
+      h('button.b', { type: 'button', onclick: () => foto.click() }, 'Tomar foto del código'), foto,
+      h('div.campo', h('label', { for: 'cod' }, 'Código o llave de recuperación'), campo), msg,
+      h('div.piedlg', h('button.b', { type: 'button', onclick: () => d.close() }, 'Cancelar'), h('button.b.fuerte', { type: 'submit' }, 'Abrir'))), null, 'chico');
+    d.addEventListener('close', () => ok(r));
+  });
 }
 async function importar(file, z) {
   let items;
@@ -346,17 +383,36 @@ async function abrirMemoria() {
   i.addEventListener('change', intenta(async () => {
     const l = [...i.files]; i.remove(); if (!l.length) return;
     tostada('Leyendo la memoria USB…');
-    const { lista, textos, malos } = await almacen.abrirUsb(l); let n = 0, ya = 0;
+    let res = await almacen.abrirUsb(l);
+    while (res.necesitaCodigo) { $('.tostada')?.remove(); const c = await pedirCodigo(); if (!c) return; tostada('Abriendo la copia…'); res = await almacen.abrirUsb(l, c); if (res.necesitaCodigo) tostada('Ese código no abre esta copia. Revisa que esté completo.'); }
+    const { lista, textos, malos } = res; let n = 0, ya = 0;
     for (const c of lista) {
       if (M.items.has(c.id)) { ya++; continue; }
       const it = { ...c, id: 'U' + c.id, usb: 1, borrado: 0, imp: !!c.imp, etiquetas: Array.isArray(c.etiquetas) ? c.etiquetas : [], zona: c.zona || {}, desc: c.desc || '' };
       M.poner(it, textos[c.id] || ''); n++;
     }
-    if (!n && !ya) return tostada(malos ? 'Ese archivo no es una exportación de Baúl. Elige los .zip «Baul-exportado».' : 'La exportación está vacía.');
+    if (!n && !ya) return tostada(malos ? (almacen.boveda ? 'Ese archivo no es una copia cifrada. Elige los .zip «Renglon-copia».' : 'Ese archivo no es una exportación de Baúl. Elige los .zip «Baul-exportado».') : 'La exportación está vacía.');
+    usbCodigo = res.codigoCopia || null;
     limpiarFiltros(true); E.usb = n > 0; pintar();
     tostada(`${plural(n, 'archivo de la USB listo', 'archivos de la USB listos')} para buscar.${ya ? ` ${plural(ya, 'ya estaba', 'ya estaban')} en Baúl.` : ''}${lista.some(c => c.falta) ? ' Faltan partes: ábrelas también para ver todos.' : ''}`);
   }));
   document.body.append(i); i.click();
+}
+let usbCodigo = null;
+// Trae a este dispositivo todos los archivos de la memoria USB que se ven ahora.
+async function traerTodos() {
+  const l = [...M.items.values()].filter(i => i.usb && !i.falta); if (!l.length) return tostada('No hay archivos de la USB que se puedan traer.');
+  const total = l.reduce((a, i) => a + (i.tam || 0), 0), u = almacen.uso && await almacen.uso();
+  if (u && u.cupo && total > (u.cupo - u.usado) * 0.95) return avisoEspacio('No hay espacio suficiente', `Estos archivos pesan ${tam(total)} y en este dispositivo solo quedan unos ${tam(Math.max(0, u.cupo - u.usado))}.`);
+  let n = 0;
+  for (const it of l) {
+    tostada(`Guardando ${n + 1} de ${l.length}: «${it.nombre}»…`);
+    const tx = M.doc.get(it.id)?.texto || '', { id, usb, falta, ruta, parte, ...meta } = it;
+    const x = await almacen.guardar(await almacen.blob(id), { ...meta, id: id.slice(1), mod: Date.now() }, tx);
+    M.quitar(id); M.poner(x, tx); n++;
+  }
+  cerrarDetalle(); E.usb = [...M.items.values()].some(i => i.usb); pintar(); setTimeout(colaOCR, 300);
+  tostada(`${plural(n, 'archivo guardado', 'archivos guardados')} en este dispositivo.`);
 }
 function cerrarMemoria() { for (const it of [...M.items.values()]) if (it.usb) M.quitar(it.id); almacen.cerrarUsb(); limpiarFiltros(); cerrarDetalle(); pintar(); tostada('Listo. Ya puedes desconectar la memoria USB.'); }
 
@@ -415,7 +471,7 @@ function armar() {
   const q = h('input', { id: 'q', type: 'search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': 'Buscar archivos', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'sug' });
   const sug = h('div.sug', { id: 'sug', role: 'listbox', hidden: true });
   $('#app').replaceChildren(h('div.marco',
-    h('nav.lado', { 'aria-label': 'Secciones' }, h('div.logo', h('img', { src: 'icono.svg', alt: '' }), h('span', { style: 'flex:1' }, 'Baúl'), almacen.donde && h('button.b.chico.solo-movil', { onclick: menuDonde, 'aria-label': 'Dónde se guarda' }, ico(almacen.donde.tipo === 'usb' ? 'usb' : 'telefono'), almacen.donde.tipo === 'usb' ? 'USB' : 'Teléfono'), almacen.abrirUsb && h('button.b.chico.solo-movil', { onclick: () => [...M.items.values()].some(i => i.usb) ? (limpiarFiltros(true), E.usb = true, cerrarDetalle(), pintar()) : abrirMemoria(), 'aria-label': 'Memoria USB' }, ico('usb'), 'USB'), h('button.b.chico.solo-movil', { onclick: menuRespaldo }, ico('respaldo'), 'Respaldo')), h('div.secs'),
+    h('nav.lado', { 'aria-label': 'Secciones' }, h('div.logo', h('img', { src: 'icono.svg', alt: '' }), h('span', { style: 'flex:1' }, 'Baúl'), almacen.donde && h('button.b.chico.solo-movil', { onclick: menuDonde, 'aria-label': 'Dónde se guarda' }, ico(almacen.donde.tipo === 'usb' ? 'usb' : 'telefono'), almacen.donde.tipo === 'usb' ? 'USB' : 'Teléfono'), almacen.abrirUsb && h('button.b.chico.solo-movil', { onclick: () => [...M.items.values()].some(i => i.usb) ? (limpiarFiltros(true), E.usb = true, cerrarDetalle(), pintar()) : abrirMemoria(), 'aria-label': 'Memoria USB' }, ico('usb'), 'USB'), h('button.b.chico.solo-movil', { onclick: menuRespaldo }, ico('respaldo'), almacen.boveda ? 'Copias' : 'Respaldo'), B()?.bloquear && h('button.ic.solo-movil', { onclick: () => B().bloquear(), 'aria-label': 'Bloquear', title: 'Bloquear' }, ico('candado'))), h('div.secs'),
       h('div.abajo', h('button.sec', { onclick: menuRespaldo }, ico('respaldo'), h('span', 'Respaldo')), almacen.cerrar && h('button.sec', { onclick: intenta(async () => { await almacen.cerrar(); cerrada = true; caida('Baúl se cerró', 'Ya puedes expulsar la USB y cerrar esta pestaña.'); }) }, ico('salir'), h('span', 'Cerrar Baúl')))),
     h('main.centro', h('div.cab', h('div.modos', { role: 'radiogroup', 'aria-label': 'Dónde buscar' }, modos.map(([k, t]) => h('button', { role: 'radio', 'data-m': k, onclick: () => { E.modo = k; tope = 120; pintar(); q.focus(); } }, t)), h('button', { id: 'bfil', onclick: () => { E.panel = !E.panel; pintar(); } }, 'Filtros')), h('div.linea1', h('div.busca', h('div.barra', ico('lupa'), q, h('button.ic', { id: 'borra', 'aria-label': 'Borrar búsqueda', hidden: true, onclick: () => { q.value = ''; E.q = ''; q.focus(); pintar(); verSug(); } }, ico('x'))), sug), h('button.b.fuerte', { style: 'min-height:54px', onclick: menuAgregar }, ico('mas'), 'Agregar')),
       h('div.filtros'), h('div.panel', { hidden: true })), h('section.res', { 'aria-live': 'off' }))),
@@ -482,6 +538,8 @@ function pintar() {
       !q && !E.papelera && (() => { const s = h('select.orden', { 'aria-label': 'Ordenar', onchange: () => { orden = s.value; ponerLS('orden', orden); pintar(); } }, Object.entries(NOMORD).map(([k, t]) => h('option', { value: k }, t))); s.value = orden; return s; })(),
       selec ? [h('button.b.chico', { onclick: () => { const vv = ver.filter(r => !r.it.usb), todos = vv.every(r => selec.has(r.it.id)); vv.forEach(r => todos ? selec.delete(r.it.id) : selec.add(r.it.id)); pintar(); } }, ver.filter(r => !r.it.usb).every(r => selec.has(r.it.id)) ? 'Ninguno' : 'Todos'), h('button.b.chico', { onclick: () => { selec = null; pintar(); } }, 'Listo')]
         : h('button.ic', { 'aria-label': 'Seleccionar varios', title: 'Seleccionar varios', onclick: () => { selec = new Set(); pintar(); } }, ico('marcar')),
+      !selec && E.usb && h('button.b.chico', { onclick: intenta(traerTodos) }, 'Guardar todos aquí'),
+      !selec && E.usb && almacen.boveda && usbCodigo && h('button.b.chico', { onclick: () => compartirCopia(usbCodigo) }, 'Compartir copia'),
       !selec && E.papelera && h('button.b.peligro', { onclick: () => borrar(its.filter(i => i.borrado)) }, 'Vaciar papelera'), !q && h('button.ic', { 'aria-label': rej ? 'Ver en lista' : 'Ver en cuadrícula', onclick: () => { vista = rej ? 'filas' : 'rejilla'; ponerLS('vista', vista); pintar(); } }, ico(rej ? 'filas' : 'cuadro'))));
     out.push(rej ? h('div.rejilla', ver.map(({ it }) => h('button.carta' + (abierto === it.id ? '.sel' : '') + mc(it.id), { 'data-id': it.id, 'aria-pressed': selec ? String(selec.has(it.id)) : null, onclick: () => toca(it.id) }, h('span.vista', mini(it, ''), it.imp && ico('estrella', 'estre'), selec && h('span.chk', selec.has(it.id) ? '✓' : '')), h('span.pie', h('h3', it.nombre), h('p.datos', it.usb ? 'En la USB · ' : '', fechaBonita(fechaDe(it)))))))
       : h('div', ver.map(r => { const it = r.it, z = zonaTxt(it.zona).slice(0, 2).join(', '); return h('button.fila' + (abierto === it.id ? '.sel' : '') + mc(it.id), { 'data-id': it.id, 'aria-pressed': selec ? String(selec.has(it.id)) : null, onclick: () => toca(it.id) }, h('span.marco-mini', mini(it, '.mini'), selec && h('span.chk', selec.has(it.id) ? '✓' : '')), h('div', h('h3', q && E.modo !== 'frase' ? marcarNombre(it.nombre, q) : it.nombre), h('p.datos', [it.usb && 'En la USB', UNO[it.tipo], z, ...it.etiquetas.slice(0, 3), it.perdido && 'Falta el archivo'].filter(Boolean).join(' · ')), r.frag && h('p.frag', r.enNota && 'En tu descripción: ', r.frag.antes && '…', conMarcas(r.frag.texto, r.frag.marcas), r.frag.despues && '…', r.veces > 1 && h('span.datos', ` (aparece ${r.veces >= 99 ? 'más de 99' : r.veces} veces)`))), h('div.der', it.imp && ico('estrella', 'estre'), h('span', fechaBonita(fechaDe(it))))); })));

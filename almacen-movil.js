@@ -5,9 +5,14 @@ import { miniDeImagen, miniDeLienzo } from './imagen.js';
 import { diaLocal } from './motor.js';
 const puente = globalThis.Android;
 globalThis.BAUL_MOVIL = true;
-let db;
+let db, C = null;
+// Versión empresarial: todo lo que se guarda pasa por la capa de cifrado (boveda.js) y va a otra base de datos.
+export function usarBoveda(capa) { C = capa; }
+const eI = it => C ? C.item(it) : it, dI = r => C ? C.deItem(r) : r;
+const eT = t => C ? C.texto(t) : t, dT = c => C && c != null ? C.deTexto(c) : c;
+const eB = b => C ? C.blob(b) : b, dB = (c, tipo) => C && c ? C.deBlob(c, tipo) : c;
 const abrirDB = () => db ??= new Promise((ok, mal) => {
-  const r = indexedDB.open('baul', 2);
+  const r = indexedDB.open(C ? 'notas-boveda' : 'baul', 2);
   r.onupgradeneeded = () => { const d = r.result, hay = n => d.objectStoreNames.contains(n); if (!hay('items')) d.createObjectStore('items', { keyPath: 'id' }); for (const n of ['textos', 'archivos', 'minis']) if (!hay(n)) d.createObjectStore(n); };
   r.onsuccess = () => ok(r.result); r.onerror = () => mal(r.error);
 });
@@ -114,7 +119,7 @@ const enUsb = new Map();
 async function deUsb(id) {
   const u = enUsb.get(id);
   if (!u.e) throw new Error(`Este archivo está en la parte ${u.parte} de la exportación. Ábrela también desde «Memoria USB».`);
-  try { return await sacar(u.e); } catch { throw new Error('No se pudo leer el archivo de la memoria USB. Revisa que siga conectada.'); }
+  try { const b = await sacar(u.e); return u.ek ? await C.desBlob(u.ek, b) : b; } catch { throw new Error('No se pudo leer el archivo de la memoria USB. Revisa que siga conectada.'); }
 }
 async function abrirUsb(files) {
   const items = new Map(), textos = {}; let malos = 0;
@@ -132,6 +137,43 @@ async function abrirUsb(files) {
   }
   for (const [id, u] of items) enUsb.set('U' + id, u);
   return { lista: [...items.values()].map(u => ({ ...u.it, falta: !u.e })), textos, malos };
+}
+// --- Versión empresarial: copias cifradas para USB. Solo se abren con este dispositivo, la llave de recuperación o el código compartido. ---
+async function copiaCifrada(A, avance) {
+  const items = (await A.lista()).items.filter(i => !i.borrado && !i.perdido), grupos = agrupar(items), tx = await A.textos();
+  const fecha = diaLocal(Date.now()), np = grupos.length, { ek, s, cabecera } = await C.nuevaCopia(), id = id16(), parteDe = new Map();
+  grupos.forEach((g, n) => g.forEach(i => parteDe.set(i.id, n + 1)));
+  const lista = items.filter(i => parteDe.has(i.id)).map(({ fis, fmod, cambio, perdido, ...r }) => ({ ...r, parte: parteDe.get(r.id) })), partes = [];
+  for (const [n, g] of grupos.entries()) {
+    const e = [{ nombre: 'cabecera.json', blob: new Blob([JSON.stringify({ formato: 'baul-cifrado', version: 1, id, parte: n + 1, partes: np, fecha, ...cabecera })]) },
+      { nombre: 'indice', blob: new Blob([await C.cifJSON(ek, { items: lista, textos: Object.fromEntries(g.filter(i => tx[i.id]).map(i => [i.id, tx[i.id]])) })]) }];
+    for (const i of g) e.push({ nombre: 'a/' + i.id, blob: await C.cifBlob(ek, await A.blob(i.id)) });
+    partes.push({ blob: await hacerZip(e, (a, b) => avance?.(a + n * 1000, b + (np - 1) * 1000)), nombre: np > 1 ? `Renglon-copia-${fecha}-parte${n + 1}de${np}.zip` : `Renglon-copia-${fecha}.zip` });
+  }
+  const r = await entregarPartes(partes, 'Copia cifrada lista. Elige «Guardar en Archivos» y luego tu memoria USB.', grande(items.length - grupos.flat().length));
+  return { msg: r, codigo: C.codigoDe(s), partes: np };
+}
+async function abrirCifrada(files, codigo) {
+  const items = new Map(), textos = {}; let malos = 0, falta = 0, codigoCopia = null;
+  for (const f of files) {
+    let z, cab;
+    try { z = await leerZip(f); cab = JSON.parse(await sacarTexto(z.get('cabecera.json'))); if (cab.formato !== 'baul-cifrado') throw 0; } catch { malos++; continue; }
+    const llave = await C.abrirCopia(cab, codigo);
+    if (!llave) { falta++; continue; }
+    codigoCopia = C.codigoDe(llave.s);
+    try {
+      const d = await C.desJSON(llave.ek, new Uint8Array(await (await sacar(z.get('indice'))).arrayBuffer()));
+      for (const i of d.items || []) {
+        if (!i || !/^[a-z0-9]{16}$/.test(i.id) || typeof i.nombre !== 'string') continue;
+        const e = z.get('a/' + i.id), v = items.get(i.id);
+        if (!v || (!v.e && e)) items.set(i.id, { it: i, e, ek: e ? llave.ek : null, parte: i.parte });
+      }
+      Object.assign(textos, d.textos || {});
+    } catch { malos++; }
+  }
+  if (!items.size && falta) return { necesitaCodigo: true, malos };
+  for (const [id, u] of items) enUsb.set('U' + id, u);
+  return { lista: [...items.values()].map(u => ({ ...u.it, falta: !u.e })), textos, malos, codigoCopia, sinLlave: falta };
 }
 function cerrarUsb() { for (const id of enUsb.keys()) { const u = urls.get(id); if (u) URL.revokeObjectURL(u); urls.delete(id); soltarMini(id); } enUsb.clear(); }
 const soltarMini = id => { const p = minis.get(id); minis.delete(id); p?.then(u => URL.revokeObjectURL(u)).catch(() => { }); };
@@ -152,22 +194,22 @@ async function hacerMini(it, blob) {
 }
 const tel = {
   movil: true,
-  lista: async () => { navigator.storage?.persist?.(); return { items: (await trans(['items'], 'readonly', t => t.objectStore('items').getAll())).sort((a, b) => a.creado - b.creado) }; },
-  textos: async () => { const r = {}; await trans(['textos'], 'readonly', t => { t.objectStore('textos').openCursor().onsuccess = e => { const c = e.target.result; if (c) { r[c.key] = c.value; c.continue(); } }; }); return r; },
+  lista: async () => { navigator.storage?.persist?.(); return { items: (await Promise.all((await trans(['items'], 'readonly', t => t.objectStore('items').getAll())).map(dI))).sort((a, b) => a.creado - b.creado) }; },
+  textos: async () => { const r = {}; await trans(['textos'], 'readonly', t => { t.objectStore('textos').openCursor().onsuccess = e => { const c = e.target.result; if (c) { r[c.key] = c.value; c.continue(); } }; }); if (C) for (const k in r) r[k] = await dT(r[k]); return r; },
   guardar: async (blob, meta, texto) => {
     const it = { ...meta, id: meta.id || id16(), tam: blob.size, hash: await huella(blob), creado: meta.creado || Date.now() };
     it.mod ||= it.creado; delete it.fis; delete it.fmod;
     const limpio = new Blob([blob], { type: blob.type }); urls.delete(it.id); soltarMini(it.id);
-    const m = await hacerMini(it, blob);
-    await trans(['items', 'textos', 'archivos', 'minis'], 'readwrite', t => { t.objectStore('items').put(it); t.objectStore('textos').put(texto, it.id); t.objectStore('archivos').put(limpio, it.id); if (m) t.objectStore('minis').put(m, it.id); else t.objectStore('minis').delete(it.id); });
+    const m = await hacerMini(it, blob), [ri, rt, ra, rm] = [await eI(it), await eT(texto), await eB(limpio), m && await eB(m)];
+    await trans(['items', 'textos', 'archivos', 'minis'], 'readwrite', t => { t.objectStore('items').put(ri); t.objectStore('textos').put(rt, it.id); t.objectStore('archivos').put(ra, it.id); if (rm) t.objectStore('minis').put(rm, it.id); else t.objectStore('minis').delete(it.id); });
     return it;
   },
   // Miniatura pequeña: la lista nunca carga la foto completa.
   mini: async it => {
     if (minis.has(it.id)) return minis.get(it.id);
     const p = (async () => {
-      const u = enUsb.has(it.id); let b = u ? null : await trans(['minis'], 'readonly', t => t.objectStore('minis').get(it.id));
-      if (!b) { b = await enCola(async () => hacerMini(it, await tel.blob(it.id))); if (b && !u) await trans(['minis'], 'readwrite', t => { t.objectStore('minis').put(b, it.id); }).catch(() => { }); }
+      const u = enUsb.has(it.id); let b = u ? null : await dB(await trans(['minis'], 'readonly', t => t.objectStore('minis').get(it.id)), 'image/jpeg');
+      if (!b) { b = await enCola(async () => hacerMini(it, await tel.blob(it.id))); if (b && !u) { const g = await eB(b); await trans(['minis'], 'readwrite', t => { t.objectStore('minis').put(g, it.id); }).catch(() => { }); } }
       if (!b) throw new Error('sin miniatura');
       return URL.createObjectURL(b);
     })();
@@ -175,22 +217,24 @@ const tel = {
     return p;
   },
   texto: async (id, texto, lectura, extra = {}) => {
-    let it;
-    await trans(['items', 'textos'], 'readwrite', t => { const s = t.objectStore('items'), r = s.get(id); r.onsuccess = () => { if (!r.result) return; it = { ...r.result, ...extra, lectura }; s.put(it); t.objectStore('textos').put(texto, id); }; });
-    if (!it) throw new Error('No existe');
+    const r = await trans(['items'], 'readonly', t => t.objectStore('items').get(id));
+    if (!r) throw new Error('No existe');
+    const it = { ...(await dI(r)), ...extra, lectura }, ri = await eI(it), rt = await eT(texto);
+    await trans(['items', 'textos'], 'readwrite', t => { t.objectStore('items').put(ri); t.objectStore('textos').put(rt, id); });
     return it;
   },
   uso: async () => { try { const e = await navigator.storage.estimate(); return { usado: e.usage || 0, cupo: e.quota || 0 }; } catch { return null; } },
   ocr: !puente,
-  meta: l => trans(['items'], 'readwrite', t => { l.forEach(i => t.objectStore('items').put(i)); }),
+  meta: async l => { const g = await Promise.all(l.map(eI)); return trans(['items'], 'readwrite', t => { g.forEach(i => t.objectStore('items').put(i)); }); },
   borrar: ids => { ids.forEach(soltarMini); return trans(['items', 'textos', 'archivos', 'minis'], 'readwrite', t => { for (const i of ids) for (const s of ['items', 'textos', 'archivos', 'minis']) t.objectStore(s).delete(i); }); },
-  blob: async id => { if (enUsb.has(id)) return deUsb(id); const b = await trans(['archivos'], 'readonly', t => t.objectStore('archivos').get(id)); if (!b) throw new Error('El archivo ya no está.'); return b; },
+  blob: async id => { if (enUsb.has(id)) return deUsb(id); const b = await trans(['archivos'], 'readonly', t => t.objectStore('archivos').get(id)); if (!b) throw new Error('El archivo ya no está.'); return dB(b); },
   url: async (it, mime) => { if (!urls.has(it.id)) { const b = await tel.blob(it.id); urls.set(it.id, URL.createObjectURL(mime ? new Blob([b], { type: mime }) : b)); } return urls.get(it.id); },
   abrir: async it => entregar(await tel.blob(it.id), nombreDe(it), 'abrir'),
   copia: async it => entregar(await tel.blob(it.id), nombreDe(it), 'guardar'),
-  respaldo: avance => respaldo(tel, avance),
-  exportar: avance => exportar(tel, avance),
-  abrirUsb: puente ? undefined : abrirUsb, cerrarUsb,
+  respaldo: avance => C ? copiaCifrada(tel, avance) : respaldo(tel, avance),
+  get exportar() { return C ? undefined : avance => exportar(tel, avance); },
+  get boveda() { return !!C; },
+  abrirUsb: (f, codigo) => C ? abrirCifrada(f, codigo) : abrirUsb(f), cerrarUsb,
   vigilar: () => { },
 };
 

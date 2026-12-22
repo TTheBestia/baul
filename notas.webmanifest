@@ -1,0 +1,24 @@
+{
+ "name": "Renglón",
+ "short_name": "Renglón",
+ "description": "Notas rápidas sin internet.",
+ "lang": "es-MX",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#f3ede2",
+ "theme_color": "#f3ede2",
+ "icons": [
+  {
+   "src": "notas-180.png",
+   "sizes": "180x180",
+   "type": "image/png"
+  },
+  {
+   "src": "notas-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  }
+ ]
+}
