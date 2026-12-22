@@ -139,7 +139,7 @@ function datosForm(it, varios) {
   const fecha = h('input', { type: 'date', id: 'f-fecha' }); fecha.value = it.fecha || '';
   return {
     els: [h('div.campo', h('label', { for: 'f-desc' }, 'Descripción ', h('em', '(también se busca aquí)')), desc), etq.el, zona.el,
-    h('div.dos', h('div.campo', h('label', { for: 'f-fecha' }, 'Fecha ', varios && h('em', '(vacía: la de cada archivo)')), fecha), h('label.imp', imp, ico('estrella', 'estre'), 'Importante'))],
+    h('div.dos', h('div.campo', h('label', { for: 'f-fecha' }, 'Fecha ', h('em', varios ? '(vacía: la de cada archivo)' : it.id ? '' : '(vacía: la del archivo)')), fecha), h('label.imp', imp, ico('estrella', 'estre'), 'Importante'))],
     valor: () => ({ desc: desc.value.trim(), etiquetas: etq.valor(), zona: zona.valor(), fecha: fecha.value, imp: imp.checked }),
   };
 }
@@ -166,7 +166,8 @@ async function agregar(files) {
       if (mismos.length) { const k = await huella(f), x = k && mismos.find(i => i.hash === k); if (x) { av.textContent = `Ya lo tienes guardado como «${x.nombre}»${x.borrado ? ', en la papelera' : ''}. Quítalo con la ×, o guárdalo otra vez.`; av.classList.add('ojo'); } }
     })().catch(() => { });
   }
-  cuenta(); filas[0].nom.focus(); filas[0].nom.select();
+  // Se conserva el nombre original: el cursor queda al final, sin seleccionar nada. En el celular no se abre el teclado solo.
+  cuenta(); if (!almacen.movil) { const n = filas[0].nom; n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
   async function guardar() {
     ocupado = true; ok.disabled = true; barra.hidden = false; const v = datos.valor(), n = filas.length; let hechos = 0, sinTexto = 0, ult;
     while (filas.length) {

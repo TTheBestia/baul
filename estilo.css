@@ -183,3 +183,7 @@ dialog{padding:16px}.nuevo{grid-template-columns:40px minmax(0,1fr) 108px 34px;g
 .ayuda{grid-column:1/-1}
 .b.chico{min-height:36px;padding:5px 11px;font-size:15px}
 .solo-movil.b{grid-auto-flow:column;align-items:center;gap:6px}
+
+/* iPhone: el campo de fecha vacío se veía encimado */
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;text-align:left;line-height:1.4}
+input[type=date]::-webkit-date-and-time-value{text-align:left}

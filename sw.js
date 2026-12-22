@@ -1,5 +1,5 @@
 // Guarda la app en el iPhone para que abra sin internet. Tus archivos no pasan por aquí.
-const VERSION = 'baul-259166eee3e1';
+const VERSION = 'baul-3038a2abd0f1';
 const ARCHIVOS = ["./", "almacen-movil.js", "almacen.js", "app.js", "estilo.css", "icono-180.png", "icono-512.png", "icono.svg", "index.html", "lector.js", "manifest.webmanifest", "motor.js", "pdf.mjs", "pdf.worker.mjs", "texto.woff2", "titulo.woff2", "zip.js", "zonas.json"];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
